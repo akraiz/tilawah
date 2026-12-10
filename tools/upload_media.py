@@ -16,6 +16,12 @@ R2 speaks the S3 API. Set these and run it:
 
 Safe to re-run: it skips anything already up at the same size, so an
 interrupted upload resumes rather than starting over.
+
+    uv run --with boto3 python3 tools/upload_media.py --masters
+
+uploads the whole-surah sources instead, under a masters/ prefix. Those are
+not served to anyone; they are there because they are the only copy of what
+the cuts were made from.
 """
 import os, pathlib, sys, concurrent.futures as cf
 
@@ -39,13 +45,26 @@ s3 = boto3.client(
     region_name="auto")
 BUCKET = os.environ["R2_BUCKET"]
 
+# The masters are the whole-surah recordings the per-ayah cuts were made from.
+# They are not served: the app never asks for them. They go up because they are
+# the only copy of the source, and re-cutting with a better alignment pass is
+# impossible without them. --masters uploads those instead of the cuts.
+MASTERS = "--masters" in sys.argv
+
 files = []
 for d in OURS:
     for f in sorted((ROOT/d).rglob("*.mp3")):
-        if f.parent.name == "Surahs":
-            continue                      # whole-surah masters stay local
+        if (f.parent.name == "Surahs") != MASTERS:
+            continue
         files.append(f)
-print(f"{len(files)} files, {sum(f.stat().st_size for f in files)/1e9:.2f} GB")
+print(f"{len(files)} {'masters' if MASTERS else 'files'}, "
+      f"{sum(f.stat().st_size for f in files)/1e9:.2f} GB")
+
+def key_for(f):
+    rel = str(f.relative_to(ROOT))
+    # Under a prefix of their own, so a listing of what the app serves stays
+    # exactly the set of files the app serves.
+    return f"masters/{rel}" if MASTERS else rel
 
 existing = {}
 tok = None
@@ -61,7 +80,7 @@ while True:
 print(f"{len(existing)} already in the bucket")
 
 def put(f):
-    key = str(f.relative_to(ROOT))
+    key = key_for(f)
     if existing.get(key) == f.stat().st_size:
         return 0
     s3.upload_file(str(f), BUCKET, key,

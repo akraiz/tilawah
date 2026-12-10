@@ -56,6 +56,16 @@ uv run --with boto3 python3 tools/upload_media.py
 Re-running is safe; it skips what is already there, so an interrupted upload
 resumes.
 
+The whole-surah recordings the cuts were made from go up separately:
+
+```bash
+uv run --with boto3 python3 tools/upload_media.py --masters
+```
+
+They sit under a `masters/` prefix and nothing requests them. They are there
+because they are the only copy of the source: the per-ayah cuts can always be
+made again from a master, and a master cannot be reconstructed from the cuts.
+
 Then **Settings → Custom Domains → Connect Domain** and attach
 `media.tilawah.space`. That hostname is what `app/data/audio.json` already
 points at; if you use a different one, change `MEDIA_OURS` in
