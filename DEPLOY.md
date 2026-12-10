@@ -22,7 +22,19 @@ charges nothing for traffic, which plain S3 does at roughly $0.09/GB. One
 listener going through a full mushaf pulls about 3 GB.
 
 In the Cloudflare dashboard: **R2 → Create bucket**, name it `tilawah-media`,
-then **Manage API tokens → Create token** with Object Read & Write.
+then **Manage API tokens → Create token**, an **Account** token with Object
+Read & Write. Account rather than User: it belongs to the account instead of
+to one login, so it survives a change of who administers it.
+
+The token screen shows the S3 credentials. If it only gives you the `cfat_`
+value, the other two are derivable: the Access Key ID is the token's own id,
+and the Secret Access Key is the SHA-256 of the token value.
+
+```bash
+curl -s https://api.cloudflare.com/client/v4/accounts/$R2_ACCOUNT_ID/tokens/verify \
+  -H "Authorization: Bearer $CF_TOKEN"        # .result.id is the Access Key ID
+printf '%s' "$CF_TOKEN" | shasum -a 256       # the Secret Access Key
+```
 
 ```bash
 export R2_ACCOUNT_ID=...
@@ -35,10 +47,13 @@ uv run --with boto3 python3 tools/upload_media.py
 Re-running is safe; it skips what is already there, so an interrupted upload
 resumes.
 
-Then **Settings → Public access → Connect a domain** and attach
+Then **Settings → Custom Domains → Connect Domain** and attach
 `media.tilawah.space`. That hostname is what `app/data/audio.json` already
 points at; if you use a different one, change `MEDIA_OURS` in
 `app/build_data.py` and re-run `tools/rescan_audio.py`.
+
+Until a domain is attached the bucket is private, so the audio 404s even
+though every object is in place. This step is what publishes it.
 
 ## 2. GitHub
 
@@ -59,16 +74,29 @@ function.
 
 ## 4. tilawah.space
 
-In Vercel: **Project → Settings → Domains → Add `tilawah.space`**. It will show
-the records to create. At GoDaddy, under **DNS → Manage Zones**:
+DNS has to be Cloudflare's, not GoDaddy's. An R2 custom domain can only be
+attached to a zone Cloudflare hosts, so `media.tilawah.space` is impossible
+while the nameservers stay at the registrar. GoDaddy keeps the registration
+and delegates.
+
+1. Cloudflare → **Add a domain** → `tilawah.space` → Free plan. It returns two
+   nameservers.
+2. GoDaddy → the domain → **DNS → Nameservers → I'll use my own**, paste both.
+   Under an hour as a rule; Cloudflare mails you when the zone is active.
+3. Vercel → **Project → Settings → Domains → Add `tilawah.space`**.
+4. In the Cloudflare zone:
 
 ```
-A      @      76.76.21.21
-CNAME  www    cname.vercel-dns.com
+A      @      76.76.21.21            DNS only
+CNAME  www    cname.vercel-dns.com   DNS only
 ```
 
-For the bucket, Cloudflare will ask for its own CNAME on `media`. Propagation
-is usually minutes, occasionally an hour.
+DNS only, the grey cloud, on both. Vercel terminates its own TLS; proxying
+Cloudflare in front of it serves a certificate for the wrong origin unless the
+SSL mode is also set to Full (strict), which is complication for no gain here.
+
+The `media` record is the exception: Cloudflare writes it itself when the
+bucket's custom domain is connected, and it is proxied by design.
 
 ## What breaks if a source goes away
 
