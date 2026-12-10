@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Put the three self-cut reciters into the media bucket.
 
-Nine of the twelve sets stream from everyayah.com and are not touched here.
+Nine of the twelve sets stream from verse.mp3quran.net, where they came from,
+and are not touched here.
 Only Basil Mounis, Salman Al-Mutairi and Ahmed Amer were cut in this project,
 so only those have to be hosted: 15,405 files, about 4.1 GB.
 

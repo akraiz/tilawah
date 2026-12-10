@@ -18,10 +18,15 @@ HERE = pathlib.Path(__file__).resolve().parent
 TILAWAT = HERE.parent
 
 # Where each reciter's per-ayah audio is served from in production. Nine of
-# these sets came from everyayah.com and stream straight from it, so only the
-# three cut in this project need hosting of our own.
-MEDIA_EVERYAYAH = "https://everyayah.com/data/"
-MEDIA_OURS      = "https://media.tilawah.space/"
+# these sets were downloaded from verse.mp3quran.net, at the bitrate named in
+# the folder, and stream straight back from it, so only the three cut in this
+# project need hosting of our own.
+#
+# everyayah.com mirrors the same files byte for byte (verified: identical
+# sha256 on all nine) and would serve as a fallback, but mp3quran is the
+# source these were chosen from, so it is the one we call.
+MEDIA_MP3QURAN = "https://verse.mp3quran.net/data/"
+MEDIA_OURS     = "https://media.tilawah.space/"
 
 RECITERS = [
     {"id": "yaser", "title": "ياسر سلامة", "latin": "Yaser Salamah", "dir": "Yaser_Salamah_128kbps"},
@@ -40,6 +45,27 @@ RECITERS = [
     {"id": "mutairi", "title": "سلمان عبيد المطيري", "latin": "Salman Obaid Al-Mutairi",
      "dir": "Salman_Al-Mutairi", "url": "https://way2quran.com/ar/reciters/salman-obaid-al-mutairi"},
 ]
+
+# Cut in this project, so nobody else serves them: these are the only sets that
+# go in our bucket. Everything not listed here was downloaded per-ayah from
+# mp3quran and is fetched back from there.
+OURS = {"Basil_Mounis", "Salman_Al-Mutairi", "Ahmed_Amer"}
+
+for _r in RECITERS:
+    _ours = _r["dir"] in OURS
+    _r["media"] = MEDIA_OURS if _ours else MEDIA_MP3QURAN
+    # mp3quran serves one flat directory per reciter, so the remote name is
+    # always <dir>/<SSSAAA>.mp3 however the local copy happens to be filed.
+    # Yaser's Al-Kahf sits in a Kahaf/ subfolder on this disk, and pasting
+    # that local path onto the remote base 404s all 110 of its ayat. Our own
+    # bucket mirrors the local layout exactly, so it is not flat.
+    if not _ours:
+        _r["flat"] = True
+
+# A reciter with no base would fall back to a relative path and 404 in
+# production, which is a silent failure, so refuse to build without one.
+assert all(r.get("media") for r in RECITERS), "reciter missing a media base"
+assert {r["dir"] for r in RECITERS} >= OURS, "OURS names a reciter that is not listed"
 
 
 def get(path, tries=4):

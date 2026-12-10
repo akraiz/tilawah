@@ -6,7 +6,7 @@ from.
 
 | | where it is served from | size |
 |---|---|---|
-| nine reciters | `everyayah.com`, the same sets they were taken from | nothing to host |
+| nine reciters | `verse.mp3quran.net`, the source they were downloaded from | nothing to host |
 | باسل مؤنس · سلمان المطيري · أحمد عامر | our own bucket, cut in this project | 15,405 files · 4.1 GB |
 | page fonts | `quran.com`, which serves them with `access-control-allow-origin: *` | nothing to host |
 | tafsir | `api/tafsir.py`, fetched on demand and cached at the edge | nothing to host |
@@ -72,7 +72,7 @@ is usually minutes, occasionally an hour.
 
 ## What breaks if a source goes away
 
-`everyayah.com` and `quran.com` are third parties. If either stops serving,
+`verse.mp3quran.net` and `quran.com` are third parties. If either stops serving,
 nine reciters or the mushaf glyphs go with it. The files are all still on the
 machine this was built on, and `tools/upload_media.py` will push any of them to
 the bucket by adding the folder to `OURS`.

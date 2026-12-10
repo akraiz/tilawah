@@ -1861,13 +1861,24 @@ function setBar(f){ $('#bar').firstElementChild.style.width=Math.max(0,Math.min(
    Served from this machine the files are on disk, so a relative path is both
    correct and the fastest thing to read. Deployed there are 72,000 mp3s and
    23GB of them, which no static host will carry: nine of the twelve sets came
-   from everyayah.com and stream from there, and the three cut in this project
+   from verse.mp3quran.net and stream from there, and the three cut in this project
    are served from our own bucket. The reciter record carries its own base. */
+/* A flat host keeps one directory per reciter, so only the folder and the file
+   name carry over; any subfolder this disk happens to use is local bookkeeping
+   and would 404 there. Yaser's Al-Kahf is filed under Kahaf/ here, and sending
+   that path to mp3quran lost all 110 of its ayat. Our own bucket mirrors the
+   disk, so it takes the path whole. Kept separate from mediaURL so the rule is
+   testable without pretending to be deployed. */
+function remotePath(r, rel){
+  const seg = rel.split('/');
+  const path = (r && r.flat) ? [seg[0], seg[seg.length - 1]] : seg;
+  return path.map(encodeURIComponent).join('/');
+}
 function mediaURL(rel){
-  const enc = rel.split('/').map(encodeURIComponent).join('/');
-  if(LOCAL_HOSTS.includes(location.hostname)) return '/' + enc;
+  if(LOCAL_HOSTS.includes(location.hostname))
+    return '/' + rel.split('/').map(encodeURIComponent).join('/');
   const r = A.reciters.find(x => x.id === S.reciter);
-  return (r && r.media ? r.media : '/') + enc;
+  return (r && r.media ? r.media : '/') + remotePath(r, rel);
 }
 
 function startAt(i){
@@ -1933,6 +1944,8 @@ window.tilawat = { state:()=>S, queue:()=>S.queue, search:t=>matches(t,50),
                    quranText:(s,a)=>Q.ayat[s][a].t,
                    juzOf:(s,a)=>Q.ayat[s][a].j,
                    juzSurahs:j=>Q.juz[j-1].surahs.map(x=>x[0]),
+                   remotePath:(r,rel)=>remotePath(r,rel),
+                   have:()=>A.have,
                    reciterCount:()=>A.reciters.length,
                    reciters:()=>A.reciters,
                    surahs:()=>Q.surahs,

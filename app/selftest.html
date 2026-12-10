@@ -1432,6 +1432,52 @@ async function run(){
   d.querySelector('#play').click();
   d.querySelector('#silent').click();
 
+  // ---- where the audio is fetched from once deployed -------------------
+  // Locally every file is on disk, so none of this is exercised by simply
+  // using the app: a mistake here is invisible until it is live.
+  {
+    const recs = w.tilawat.reciters(), have = w.tilawat.have();
+    t('every reciter carries a media base',
+      recs.every(r => typeof r.media === 'string' && r.media.endsWith('/')),
+      recs.filter(r => !r.media).map(r => r.id).join(',') || 'all present');
+
+    t('the three cut in this project are the only ones we host',
+      recs.filter(r => !r.flat).map(r => r.dir).sort().join(' ') ===
+      'Ahmed_Amer Basil_Mounis Salman_Al-Mutairi',
+      recs.filter(r => !r.flat).map(r => r.dir).sort().join(' '));
+
+    t('hosted sets point at our bucket, the rest at the source they came from',
+      recs.every(r => r.flat ? r.media === 'https://verse.mp3quran.net/data/'
+                             : r.media === 'https://media.tilawah.space/'));
+
+    // The real guard: a flat host serves <dir>/<SSSAAA>.mp3 and nothing else,
+    // whatever shape the local path has.
+    let off = [], n = 0;
+    for(const r of recs){
+      if(!r.flat) continue;
+      for(const s in have[r.id]) for(const a in have[r.id][s]){
+        n++;
+        const want = `${r.dir}/${String(s).padStart(3,'0')}${String(a).padStart(3,'0')}.mp3`;
+        if(w.tilawat.remotePath(r, have[r.id][s][a]) !== want && off.length < 4)
+          off.push(`${r.id} ${s}:${a} → ${w.tilawat.remotePath(r, have[r.id][s][a])}`);
+      }
+    }
+    t('every remote path flattens to <reciter>/<SSSAAA>.mp3',
+      off.length === 0, off.length ? off.join(' | ') : `${n} checked`);
+
+    // Yaser's Al-Kahf is the case that actually broke; name it so a
+    // regression reads as itself rather than as a count going down.
+    const y = recs.find(r => r.id === 'yaser');
+    t('a local subfolder does not leak into the remote path',
+      w.tilawat.remotePath(y, 'Yaser_Salamah_128kbps/Kahaf/018010.mp3')
+        === 'Yaser_Salamah_128kbps/018010.mp3',
+      w.tilawat.remotePath(y, 'Yaser_Salamah_128kbps/Kahaf/018010.mp3'));
+
+    t('a hosted reciter keeps its full path, subfolders included',
+      w.tilawat.remotePath({flat:false}, 'Basil_Mounis/Ayat/018_Al-Kahf/018010.mp3')
+        === 'Basil_Mounis/Ayat/018_Al-Kahf/018010.mp3');
+  }
+
   document.getElementById('sum').innerHTML =
     `<b class="${fail?'bad':'ok'}">${pass} passed, ${fail} failed</b>`;
   document.title = fail ? `FAIL ${fail}` : `OK ${pass}`;
