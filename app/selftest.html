@@ -1478,6 +1478,21 @@ async function run(){
         === 'Basil_Mounis/Ayat/018_Al-Kahf/018010.mp3');
   }
 
+  // ---- paths must not depend on where the page is mounted --------------
+  // index.html sits at /app/ here and at / in production, so a relative URL
+  // resolves to two different places and only the deployed one is wrong.
+  {
+    const src = await fetch('index.html').then(r => r.text());
+    const rel = [...src.matchAll(/fetch\(\s*'([^'/][^']*)'/g)].map(m => m[1]);
+    t('no relative fetch() in the app', rel.length === 0,
+      rel.length ? rel.join(', ') : 'all absolute');
+
+    const relAttr = [...src.matchAll(/(?:href|src)="([^"#/][^":]*)"/g)]
+      .map(m => m[1]).filter(v => !v.startsWith('data:'));
+    t('no relative href/src in the markup', relAttr.length === 0,
+      relAttr.length ? relAttr.join(', ') : 'all absolute');
+  }
+
   document.getElementById('sum').innerHTML =
     `<b class="${fail?'bad':'ok'}">${pass} passed, ${fail} failed</b>`;
   document.title = fail ? `FAIL ${fail}` : `OK ${pass}`;

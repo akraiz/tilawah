@@ -16,7 +16,7 @@
 <link rel="apple-touch-icon" href="/brand/apple-touch.png">
 <link rel="manifest" href="/brand/site.webmanifest">
 <meta name="theme-color" content="#FCF8F1">
-<link rel="stylesheet" href="fonts/ui.css">
+<link rel="stylesheet" href="/app/fonts/ui.css">
 <style>
   /* Mushaf colours, sampled off a reference page. See Quran_Ayah_Audio/MUSHAF_RASM.md */
   :root{
@@ -770,17 +770,22 @@ function paintStatic(){
 }
 
 /* ---------- boot ---------- */
+/* Paths here are absolute on purpose. The page is a file at /app/index.html
+   but production serves it at the site root through a rewrite, so the
+   document URL is / and a relative 'data/quran.json' resolves to /data/...
+   which does not exist. It fails only once deployed, and fails as an opaque
+   parse error, because what comes back is a 404 page rather than JSON. */
 async function boot(){
   [Q,A,P] = await Promise.all([
-    fetch('data/quran.json').then(r=>r.json()),
-    fetch('data/audio.json').then(r=>r.json()),
-    fetch('data/passages.json').then(r=>r.json()).catch(()=>[]),
+    fetch('/app/data/quran.json').then(r=>r.json()),
+    fetch('/app/data/audio.json').then(r=>r.json()),
+    fetch('/app/data/passages.json').then(r=>r.json()).catch(()=>[]),
   ]);
-  DU = await fetch('data/duas.json').then(r=>r.json()).catch(()=>[]);
+  DU = await fetch('/app/data/duas.json').then(r=>r.json()).catch(()=>[]);
   // Derived from the ۩ already in the mushaf text, not sourced outside it.
-  SJ = await fetch('data/sajdat.json').then(r=>r.json()).catch(()=>[]);
-  SRC = await fetch('data/sources.json').then(r=>r.json()).catch(()=>[]);
-  ICONS = await fetch('data/icons.json').then(r=>r.json()).catch(()=>({}));
+  SJ = await fetch('/app/data/sajdat.json').then(r=>r.json()).catch(()=>[]);
+  SRC = await fetch('/app/data/sources.json').then(r=>r.json()).catch(()=>[]);
+  ICONS = await fetch('/app/data/icons.json').then(r=>r.json()).catch(()=>({}));
   const cv=ICONS.expand_more;
   if(cv){
     const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${cv.v}" fill="#7c7566">`
