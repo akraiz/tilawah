@@ -1,5 +1,14 @@
 # Deploying
 
+Live:
+
+| | |
+|---|---|
+| the app | <https://tilawah.space> |
+| the audio we host | <https://media.tilawah.space> |
+| the source | <https://github.com/akraiz/tilawah> |
+
+
 The app is static plus one function. The audio is not: 72,633 files and 23 GB,
 which no repository or static host will carry. It is split by where it came
 from.
