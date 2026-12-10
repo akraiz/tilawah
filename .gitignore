@@ -29,6 +29,11 @@ brand/__pycache__/
 # from: the committed svg and png could not be regenerated from a clone. They
 # are tracked now. About 130 KB, and the tracing is not work worth repeating.
 
+# The deployment record. Account identifiers, project ids and the shape of the
+# infrastructure: no credentials, but not for a public repository either. It
+# lives in this folder and is carried by OneDrive, not by git.
+PUBLISHED.md
+
 # a source archive, not needed to run or build
 app/hafs-3.0.zip
 .vercel
