@@ -1,0 +1,1947 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>تلاوة</title>
+<!-- The mark, from brand/. favicon.ico carries 16/32/48 with a fatter cut at
+     the two small sizes; the SVG is for browsers that prefer one. -->
+<!-- The SVG answers for both themes on its own; the .ico cannot, so dark
+     chrome gets its own file. Without it the ink stroke merges into the tab. -->
+<link rel="icon" href="/brand/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/brand/favicon.ico" sizes="16x16 32x32 48x48"
+      media="(prefers-color-scheme: light)">
+<link rel="icon" href="/brand/favicon-dark.ico" sizes="16x16 32x32 48x48"
+      media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="/brand/apple-touch.png">
+<link rel="manifest" href="/brand/site.webmanifest">
+<meta name="theme-color" content="#FCF8F1">
+<link rel="stylesheet" href="fonts/ui.css">
+<style>
+  /* Mushaf colours, sampled off a reference page. See Quran_Ayah_Audio/MUSHAF_RASM.md */
+  :root{
+    --paper:#FCF8F1; --ink:#1A1A2D; --mark:#CDAA55;
+    --line:#e6dfcf; --muted:#7c7566; --tint:#f4eee0; --bad:#a3302a;
+    --rail:#faf6ed; --card:#fff; --focus:#fffdf7;
+    --top:64px; --bottom:64px; --left:290px; --right:340px;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%}
+  /* Alan Sans carries the interface. It does not cover the Quranic marks,
+     so anything holding Quranic Unicode is set in Estedad instead (.qtext).
+     The ayah itself is neither: that is the page's own mushaf glyph font. */
+  body{background:var(--paper);color:var(--ink);overflow:hidden;
+       font-family:'Alan Sans',-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+       font-size:14px;line-height:1.55}
+  .qtext{font-family:'Estedad','Amiri',serif}
+  button{font:inherit;color:inherit;cursor:pointer;background:none;border:none}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#ded5c2;border-radius:6px}
+  ::-webkit-scrollbar-track{background:transparent}
+
+  /* ---------- top bar ---------- */
+  .top{position:fixed;inset:0 0 auto 0;height:var(--top);z-index:40;
+       display:flex;align-items:center;gap:14px;padding:0 14px;
+       background:var(--paper);border-bottom:1px solid var(--line)}
+  /* No letter-spacing on Arabic. CSS tracking inserts gaps between letters
+     that are supposed to join, so a cursive script comes apart; it was set to
+     .01em here, which is small but still wrong rather than subtle. */
+  /* Mark then name: the lockup, and the whole of it is the home button.
+     On a phone the name goes and the mark stays, so there is still
+     something to press. */
+  .brandlink{display:inline-flex;align-items:center;gap:.5rem;flex:none;
+             padding:.25rem .5rem;border-radius:.625rem;
+             min-height:var(--tap)}   /* it is the home control: hit it */
+  .brandlink:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+  .brandmark{height:2rem;width:auto;flex:none;display:block}
+  .brand{font-size:21px;font-weight:700;letter-spacing:normal;white-space:nowrap;
+         line-height:1.2;display:block}
+  .icon{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;
+        font-size:17px;flex:none}
+  .searchwrap{flex:1;max-width:620px;margin:0 auto;position:relative}
+  .search{display:flex;align-items:center;border:1px solid var(--line);
+          border-radius:22px;background:#fff;overflow:hidden}
+  .search input{flex:1;border:none;outline:none;background:none;padding:9px 16px;
+                font:inherit;color:var(--ink)}
+  .search button{padding:9px 18px;background:var(--tint);border-inline-start:1px solid var(--line)}
+  .sugg{position:absolute;inset-inline:0;top:46px;background:#fff;border:1px solid var(--line);
+        border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.09);max-height:60vh;
+        overflow:auto;z-index:50}
+  .sugg div{padding:9px 14px;cursor:pointer;border-bottom:1px solid var(--line);font-size:14px;
+            font-family:'Estedad','Amiri',serif}
+  .sugg .k{font-family:'Alan Sans',sans-serif}
+  .sugg div:last-child{border-bottom:none}
+  .sugg .k{color:var(--muted);font-size:11px;margin-inline-start:8px}
+
+  /* ---------- shell ---------- */
+  .shell{position:fixed;inset:var(--top) 0 var(--bottom) 0;display:flex}
+  .rail{width:var(--left);flex:none;overflow-y:auto;padding:12px 10px 30px;
+        background:var(--rail);border-inline-start:1px solid var(--line)}
+  .rail.r{width:var(--right);border-inline-start:none;border-inline-end:1px solid var(--line);
+          display:flex;flex-direction:column;padding:0;overflow:hidden}
+  body.norail .rail.l{display:none}
+  .stage{flex:1;overflow-y:auto;scroll-behavior:smooth;position:relative}
+
+  /* the ayah beside the name: its own size and colour, so the divider
+     reads as a boundary between two things rather than as decoration */
+  /* A drawn rule, not a "|". The character's weight and height are whatever
+     the UI font decides; a 1px box is the same on every machine. */
+  .bsep{width:1px;height:26px;background:var(--line);flex:none;
+        font-size:0;overflow:hidden}
+  /* One line, never wrapped: these fonts are wide and the bar is 56px, so a
+     wrap pushed it to 80px and out of the bar. */
+  /* .rasm reserves calc(38px * 2.1) = 79.8px so an ayah row holds its place
+     while its page font loads. min-height outranks height, so the bar needs
+     it cleared explicitly or the ayah stands 80px tall in a 56px bar. */
+  /* Sized from the glyphs' own metrics, not guessed: this run measures 36px
+     tall at 20px, so 22px needs 40px of box. It was clamped to 28px and the
+     ayah was being cropped, which is not something to let slide on Quran.
+     overflow stays visible so a miscalculation shows rather than cuts. */
+  #brandayah{font-size:25px;line-height:46px;height:46px;min-height:0;
+             flex:none;margin:0;color:var(--ink);white-space:nowrap;
+             overflow:visible}
+  #brandayah.unset{font-family:'Estedad','Amiri',serif;font-size:15px;color:var(--muted)}
+  @media (max-width:1040px){ .bsep,#brandayah{display:none} }
+
+  .srcrow{padding:12px 14px;border-bottom:1px solid var(--line)}
+  .srcrow b{display:block;font-size:13px;margin-bottom:4px}
+  .srcrow p{font-size:12.5px;line-height:1.85;color:var(--muted)}
+  .srclinks{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px}
+  .srcrow a{display:inline-flex;align-items:center;gap:4px;
+            font-size:11px;color:var(--mark)}
+  .srcrow a svg{width:13px;height:13px}
+
+  /* Set a little under the ayah and in the gold the rosettes use, so it
+     reads as the heading it is rather than as another ayah. */
+  .bism{padding:16px 10px 6px;text-align:center}
+  .bism .rasm{font-size:27px;line-height:1.9;min-height:0;color:var(--mark)}
+  .bism .rasm.unset{font-family:'Estedad','Amiri',serif;font-size:19px}
+
+  .rhead{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.06em;
+         padding:10px 8px 6px;display:flex;align-items:baseline;gap:8px}
+  .rhead button{font-size:11px;color:var(--mark);margin-inline-start:auto;font-weight:600}
+  .rhead select{font:inherit;font-size:11px;font-weight:700;color:var(--ink);
+                padding:3px 4px 3px 20px;min-width:124px;max-width:160px}
+  /* chips: the rail's filter row */
+  /* wrap rather than scroll: in a 290px rail a scrolling row hides the last
+     chip behind the edge with nothing to show it is there. */
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:4px 2px 10px}
+  .chip{flex:none;padding:6px 12px;border-radius:999px;background:var(--tint);
+        font-size:12.5px;font-weight:600;white-space:nowrap;border:1px solid transparent}
+  .chip.on{background:var(--ink);color:var(--paper)}
+  .chip .c{opacity:.6;font-weight:400;margin-inline-start:5px;font-size:11px}
+  .jz{display:flex;align-items:center;gap:8px;width:100%;padding:7px 10px;border-radius:9px;
+      text-align:start;font-size:13px}
+  .jz.on{background:var(--ink);color:var(--paper)}
+  .jz .n{width:26px;height:26px;border-radius:50%;background:var(--tint);color:var(--ink);
+         display:grid;place-items:center;font-size:11px;font-weight:700;flex:none}
+  .jz.on .n{background:var(--mark)}
+  .jz .sub{color:var(--muted);font-size:11px;margin-inline-start:auto}
+  .jz.on .sub{color:#d8cfbb}
+  .pass{display:block;width:100%;text-align:start;padding:8px 10px;border-radius:9px;
+        border:1px solid var(--line);background:var(--card);margin-bottom:6px}
+  .pass b{display:block;font-size:13px;font-weight:600}
+  .pass span{color:var(--muted);font-size:11px}
+  /* Dua entries are set in the real mushaf rasm. The glyph string is never
+     sliced to a snippet: the two sources tokenise differently and
+     inconsistently (2:147 has one extra text token, 2:138 two waqf marks but
+     still one), so a word index into one is not a word index into the other.
+     The whole ayah is rendered and clamped visually instead. */
+  /* One line reserved before it is painted. With min-height:0 the box had zero
+     area, and a zero-area target never reports an intersection, so the lazy
+     font observer never fired and the dua list stayed blank. */
+  .pass .rasm{font-size:18px;line-height:2.05;min-height:calc(18px * 2.05);
+              text-align:center;
+              max-height:calc(18px * 2.05 * 2);overflow:hidden;margin-bottom:5px;
+              -webkit-mask-image:linear-gradient(#000 70%,transparent);
+              mask-image:linear-gradient(#000 70%,transparent)}
+  .pass .rasm.short{-webkit-mask-image:none;mask-image:none}
+  .pass .rasm.unset{font-size:11px;padding:4px 0}
+
+  /* ---------- home grid ---------- */
+  .wrap{max-width:1100px;margin:0 auto;padding:16px 18px 40px}
+  .jhead{position:sticky;top:0;z-index:5;background:var(--paper);
+         display:flex;align-items:baseline;gap:10px;
+         padding:14px 2px 8px;margin-top:10px;border-bottom:1px solid var(--line)}
+  .jhead h2{font-size:15px;font-weight:700}
+  .jhead span{color:var(--muted);font-size:12px}
+  .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));
+        padding:12px 0}
+  .card{text-align:start;border:1px solid var(--line);border-radius:12px;background:var(--card);
+        padding:11px 12px;display:flex;gap:10px;align-items:center}
+  .card .num{width:34px;height:34px;flex:none;border-radius:9px;background:var(--tint);
+             display:grid;place-items:center;font-size:12px;font-weight:700;color:var(--muted)}
+  .card .nm{font-size:15px;font-weight:600}
+  .card .meta{font-size:11px;color:var(--muted);margin-top:1px}
+  .card .av{margin-inline-start:auto;text-align:center;white-space:nowrap}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--mark)}
+  .dot.off{background:#ded5c2}
+
+  /* ---------- reading stage ---------- */
+  .sbar{position:sticky;top:0;z-index:6;background:var(--paper);border-bottom:1px solid var(--line);
+        display:flex;align-items:center;gap:8px;padding:9px 18px;flex-wrap:wrap}
+  .sbar .meta{color:var(--muted);font-size:12px}
+  .sbar .lab{color:var(--muted);font-size:12px}
+  .sbar .sp{flex:1}
+  .sbar .acts{display:inline-flex;gap:8px;flex-wrap:wrap}
+  /* Controls read as text with a chevron. Boxes and fills here competed with
+     the ayah for attention, which is the one thing this screen is for. */
+  .pickbtn{display:inline-flex;align-items:center;gap:5px;padding:4px 7px;border-radius:8px;
+           border:none;background:none;font-size:16px;font-weight:700}
+  .pickbtn .n{font-size:11px;font-weight:600;color:var(--muted)}
+  .pickbtn .i{width:15px;height:15px;color:var(--muted)}
+  /* The chevron is painted on the select itself rather than sitting beside it:
+     as a separate SVG it needed pointer-events:none and the chevron was then
+     dead to the click. min-width keeps the control from resizing as the number
+     goes 1 -> 110. */
+  .asel,.rhead select{
+        -webkit-appearance:none;appearance:none;border:none;cursor:pointer;
+        background-color:transparent;background-repeat:no-repeat;
+        background-image:var(--chev);background-position:left 3px center;
+        background-size:15px 15px;border-radius:7px}
+  .asel{font:inherit;font-size:13px;font-weight:700;color:var(--ink);
+        min-width:62px;padding:3px 4px 3px 20px;
+        text-align:center;text-align-last:center;direction:rtl}
+  .asel:focus-visible,.rhead select:focus-visible{outline:2px solid var(--mark);outline-offset:1px}
+
+  /* The chooser slides down inside the ayah panel rather than floating over
+     the whole app. The clip is pinned to exactly the stage column, using the
+     same rail widths the layout uses, so it lines up at any width and when a
+     rail is collapsed or dropped by a media query. */
+  /* A rail lifted into a panel is still a .rail, so the rules that hide it
+     at narrow widths and size it to --left (which is 0 there) followed it in
+     and the panel opened blank with all its content present. Inside a sheet
+     it is a panel body, not a rail. */
+  #sheet .rail{display:block;width:auto;border:none;background:transparent;
+               padding:0 0 1rem}
+
+  .sheetclip{position:fixed;top:var(--top);bottom:var(--bottom);
+             left:var(--left);right:var(--right);
+             overflow:hidden;z-index:30;pointer-events:none}
+  body.norail .sheetclip{left:0}
+  body.sheeton .sheetclip{pointer-events:auto}
+  .sheet{position:absolute;inset:0;display:flex;flex-direction:column;
+         background:var(--paper);border-bottom:1px solid var(--line);
+         box-shadow:0 14px 34px rgba(0,0,0,.10);
+         transform:translateY(-100%);
+         transition:transform .26s cubic-bezier(.22,.8,.3,1)}
+  body.sheeton .sheet{transform:none}
+  /* A panel should come from where its button is. The surah chooser and the
+     resources hang off the top chrome and drop down; the tafsir, the index
+     and the reciters are opened from the player at the bottom of the screen,
+     so they rise out of it instead of arriving from the opposite edge. */
+  .sheet.up{transform:translateY(100%);
+            border-bottom:none;border-top:1px solid var(--line);
+            border-radius:1rem 1rem 0 0;
+            box-shadow:0 -0.875rem 2.125rem rgba(0,0,0,.10)}
+  body.sheeton .sheet.up{transform:none}
+  /* The grabber says which way it came from without a word. */
+  .sheet.up header::before{content:"";position:absolute;top:.4rem;left:50%;
+            transform:translateX(-50%);width:2.25rem;height:.25rem;
+            border-radius:.125rem;background:var(--line)}
+  .sheet.up header{position:relative;padding-top:1.125rem}
+  .sheet header{display:flex;align-items:center;gap:10px;padding:12px 18px;
+                border-bottom:1px solid var(--line);flex:none}
+  .sheet header b{font-size:15px}
+  .sheet header .sp{flex:1}
+  .sheetscroll{overflow-y:auto;padding:0 4px 14px;min-height:0;position:relative}
+  /* The drawer lists all 114 surahs in mushaf order: number and Arabic name,
+     nothing else. No Latin name, no reciter dots, no play control, so the eye
+     goes straight to the name it is hunting for. */
+  .stable{display:grid;gap:1px;background:var(--line);
+          grid-template-columns:repeat(auto-fill,minmax(168px,1fr));
+          border-block:1px solid var(--line);margin:8px 0 0}
+  .scell{display:flex;align-items:center;gap:10px;padding:9px 13px;background:var(--paper);
+         text-align:start;font-size:14.5px}
+  .scell .n{font-size:12px;color:var(--muted);min-width:24px;text-align:center;flex:none}
+  .scell .nm{font-weight:600}
+  .scell.injuz{background:#f6edda;box-shadow:inset 2px 0 0 var(--mark)}
+  .scell.injuz .n{color:#a8812f}
+  .scell.on{background:var(--ink);color:var(--paper);box-shadow:none}
+  .scell.on .n{color:var(--mark)}
+  .jzrow{display:flex;flex-wrap:wrap;gap:6px;padding:10px 16px 4px}
+  .jzchip{flex:none;width:34px;height:30px;border-radius:8px;background:var(--tint);
+          font-size:12px;font-weight:700;display:grid;place-items:center}
+  .jzchip.on{background:var(--ink);color:var(--paper)}
+  .ayah{position:relative;padding:22px 26px;border-bottom:1px solid var(--line);
+        opacity:.42;transition:opacity .25s,background .25s;cursor:pointer}
+  .ayah.on{opacity:1;background:var(--focus)}
+  .ayah.on::before{content:"";position:absolute;inset-block:14px;inset-inline-start:0;
+                   width:3px;border-radius:2px;background:var(--mark)}
+  /* Glyphs are written only once their own page font is confirmed loaded: these
+     codepoints are Arabic Presentation Forms, which ordinary system Arabic fonts
+     also cover, so a substituted face renders confident nonsense, not tofu. */
+  .rasm{font-size:var(--fs-ayah);line-height:2.1;text-align:center;direction:rtl;
+        unicode-bidi:bidi-override;-webkit-font-smoothing:antialiased;
+        min-height:calc(var(--fs-ayah) * 2.1)}
+  .rasm .mk{color:var(--mark)}
+  .rasm.unset{font-size:13px;color:var(--muted);font-family:inherit!important;min-height:0;
+              padding:16px 0}
+  /* Nothing sits under the ayah until the pointer is on it: the reference line
+     and the actions both appear together on hover, so the reading surface is
+     the ayah and only the ayah. The reference is still one hover away, and the
+     player bar carries the current ayah while it reads. */
+  .arow{display:flex;gap:8px;align-items:center;margin-top:10px;justify-content:center;
+        flex-wrap:wrap;opacity:0;pointer-events:none;transition:opacity .15s}
+  .ayah:focus-within .arow{opacity:1;pointer-events:auto}
+  .arow .k{color:var(--muted);font-size:11px;margin-inline-end:auto}
+  .mini{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:7px;
+        background:var(--card);display:inline-flex;align-items:center;gap:5px}
+  .uth{font-size:14px;color:var(--muted);text-align:center;margin-top:8px;line-height:2.05;
+       font-family:'Estedad','Amiri',serif}
+
+  /* ---------- right rail ---------- */
+  .rsec{border-bottom:1px solid var(--line);flex:none;display:flex;flex-direction:column;
+        min-height:0;max-height:46%}
+  /* With nine reciters the list would squeeze the tafsir off the panel, so it
+     scrolls within its own share and the tafsir always keeps room. */
+  #qaris{overflow-y:auto;min-height:0}
+  .rsec h3,.taftitle{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.06em;
+                     padding:12px 14px 8px}
+  .qari{display:flex;align-items:center;gap:10px;width:100%;padding:9px 14px;text-align:start}
+  .qari.on{background:var(--tint)}
+  .qari:disabled{opacity:.38;cursor:not-allowed}
+  .qari .av{width:34px;height:34px;border-radius:50%;background:var(--ink);color:var(--paper);
+            display:grid;place-items:center;font-size:13px;font-weight:700;flex:none;
+            overflow:hidden}
+  .qari .av.photo{background:var(--tint)}
+  .qari .av img{width:100%;height:100%;object-fit:cover;display:block}
+  .qari.on .av{background:var(--mark);color:var(--ink)}
+  .qari b{font-size:13px;font-weight:600;display:block}
+  .qari span{font-size:11px;color:var(--muted)}
+  .taf{flex:1;overflow-y:auto;padding:0 14px 20px;min-height:0}
+  .taf .body{font-size:14.5px;line-height:2.1;white-space:pre-wrap;text-align:justify;
+             font-family:'Estedad','Amiri',serif}
+  .taf .src{font-size:11px;color:var(--muted);padding:6px 0 10px;
+            border-bottom:1px solid var(--line);margin-bottom:10px}
+  .taf a{color:var(--muted)}
+
+  /* ---------- player ---------- */
+  .player{position:fixed;inset:auto 0 0 0;height:var(--bottom);z-index:40;
+          display:flex;align-items:center;gap:12px;padding:0 16px;
+          background:var(--paper);border-top:1px solid var(--line)}
+  .pbtn{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-size:15px}
+  .pbtn.big{width:46px;height:46px;background:var(--ink);color:var(--paper);font-size:17px}
+  .pbtn:disabled{opacity:.35;cursor:not-allowed}
+  .bar{flex:1;height:5px;border-radius:3px;background:var(--line);position:relative;cursor:pointer;
+       min-width:90px}
+  .bar i{position:absolute;inset-block:0;inset-inline-start:0;background:var(--mark);
+         border-radius:3px;display:block}
+  .pos{font-size:12px;color:var(--muted);white-space:nowrap;min-width:150px;text-align:center}
+  .tog{font-size:12px;padding:6px 11px;border:1px solid var(--line);border-radius:8px;
+       display:inline-flex;align-items:center;gap:5px}
+  .tog.on{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+
+  .empty{padding:60px 20px;text-align:center;color:var(--muted)}
+  .err{margin:12px 18px;padding:10px 12px;border-radius:8px;background:var(--bad);color:#fff;
+       font-size:13px}
+  .hide{display:none!important}
+  /* Material Symbols, inlined from app/data/icons.json. currentColor means
+     they inherit whatever the surrounding text colour is. */
+  .i{width:1.25em;height:1.25em;fill:currentColor;flex:none;vertical-align:-.28em}
+  .icon .i{width:22px;height:22px}
+  .pbtn .i{width:24px;height:24px}
+  .pbtn.big .i{width:26px;height:26px}
+  .mini .i,.tog .i,.search button .i{width:16px;height:16px}
+  /* RTL: the skip buttons mirror with reading direction. The play triangle
+     does not: it is the universal "running forward" mark and stays pointing
+     right, as it does in Arabic media players. */
+  .mir{transform:scaleX(-1)}
+  /* =====================================================================
+     Devices.
+
+     One root size per class and everything that must scale is a multiple of
+     it, so a TV across a room and a phone in one hand are the same layout at
+     two scales rather than two layouts.
+
+       phone   <768      16px   one column, rails become panels
+       tablet  768-1199   17px   one column, wider measure
+       laptop  1200-1699  16px   three columns, the original
+       tv      >=1700     21px   ayah centred, player floats in a corner
+
+     The rails used to be display:none below their breakpoint, which did not
+     move the tafsir and the index somewhere else, it deleted them: on a
+     phone the menu, the sources and four of the player's controls sat at
+     negative x, off the side of the screen and unreachable.
+     ===================================================================== */
+  :root{
+    --fs-ayah:2.375rem;        /* the mushaf line */
+    --fs-xs:.6875rem; --fs-sm:.75rem; --fs-md:.8125rem; --fs-lg:.9375rem;
+    --tap:2.375rem;            /* smallest thing worth aiming at */
+    --gut:1.125rem;            /* page gutter */
+  }
+  /* A finger is not a cursor. 44px is the floor on anything touched. */
+  @media (pointer:coarse){ :root{--tap:2.75rem} }
+
+  .only-narrow{display:none}
+  .ptools{display:contents}
+
+  /* ---------- tablet and below: one column, rails become panels ---------- */
+  @media (max-width:1199px){
+    :root{--right:0px; --left:0px}
+    /* .rail.r carries display:flex, so a bare .rail rule loses to it on
+       specificity and the right rail stayed in the layout at zero width. */
+    .rail,.rail.r{display:none}
+    .only-narrow{display:inline-flex}
+    .sheetclip{left:0;right:0}
+    /* Seven controls will not sit in one row on a tablet either, so the
+       tools become a scrolling rail everywhere the rails are gone. */
+    .player{flex-wrap:wrap;height:auto;min-height:var(--bottom);
+            align-content:center;row-gap:.45rem;padding:.5rem .75rem}
+    .ptools{display:flex;order:6;width:100%;gap:.45rem;overflow-x:auto;
+            scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .ptools::-webkit-scrollbar{display:none}
+    .tog{flex:none}
+    .bar{order:5}
+  }
+  @media (min-width:768px) and (max-width:1199px){
+    html{font-size:17px}
+    /* The player wraps to two rows here, so the shell has to reserve both.
+       At one row's worth the bar sat on top of the last ayah. */
+    :root{--fs-ayah:2.25rem; --bottom:6.5rem}
+    .stage{padding-inline:max(0px,calc((100% - 46rem)/2))}
+  }
+
+  /* ---------- phone ---------- */
+  @media (max-width:767px){
+    /* A phone is touched whatever the UA claims about its pointer, so the
+       44px floor is set by the breakpoint, not by a media feature. */
+    :root{--top:3.25rem; --bottom:7.25rem; --fs-ayah:1.6875rem; --gut:.875rem;
+          --tap:2.75rem}
+    .top{gap:.375rem;padding:0 .375rem}
+    .brand,.bsep,#brandayah,#srcbtn{display:none}
+    .brandmark{height:1.75rem}
+    .searchwrap{max-width:none;margin:0}
+    .icon{width:var(--tap);height:var(--tap)}
+
+    .sbar{padding:.5rem var(--gut);gap:.375rem .5rem}
+    /* The juz and page numbers cost a whole row of a 390px screen and the
+       player already names the ayah being read. The surah and the range stay. */
+    .sbar .meta{display:none}
+    .sbar .sp{display:none}
+    .sbar .acts{width:100%;order:10;overflow-x:auto;flex-wrap:nowrap;
+                scrollbar-width:none}
+    .sbar .acts::-webkit-scrollbar{display:none}
+    .mini{flex:none}
+    .pickbtn{font-size:1rem}
+
+    .ayah{padding:1.125rem var(--gut)}
+    .uth{font-size:var(--fs-md)}
+
+    /* Two rows: transport you can hit without looking, then everything
+       else on a rail that scrolls sideways. */
+    .player{height:var(--bottom);flex-wrap:wrap;align-content:center;
+            row-gap:.45rem;padding:.45rem .6rem;gap:.45rem}
+    .pbtn{width:var(--tap);height:var(--tap)}
+    .pbtn.big{width:3.125rem;height:3.125rem}
+    .pos{min-width:0;flex:1;font-size:var(--fs-xs);text-align:start}
+    .bar{order:5;width:100%;flex:none;min-width:0;height:.3125rem}
+    .ptools{display:flex;order:6;width:100%;gap:.4rem;overflow-x:auto;
+            scrollbar-width:none;-webkit-overflow-scrolling:touch}
+    .ptools::-webkit-scrollbar{display:none}
+    .tog{flex:none;font-size:var(--fs-xs);padding:.4rem .6rem;min-height:var(--tap)}
+    /* Offers a phone cannot accept: document picture-in-picture is desktop
+       Chrome only, and a television mode on a 390px screen is nothing. */
+    #pip,#tvmode{display:none}
+  }
+
+  /* ---------- the reciter's face, in the player ---------- */
+  .pqari{width:var(--tap);height:var(--tap);border-radius:50%;flex:none;
+         overflow:hidden;background:var(--tint);display:grid;place-items:center;
+         font-size:var(--fs-md);font-weight:700;border:1px solid var(--line)}
+  .pqari img{width:100%;height:100%;object-fit:cover;display:block}
+  @media (min-width:1200px){
+    .pqari{display:none}
+    /* Nobody drives a laptop. The mode stays available on a phone or a
+       tablet, which is what ends up on a dashboard mount. */
+    #drive{display:none}
+  }
+
+  /* ---------- TV: read from across the room ---------- */
+  @media (min-width:1700px){ html{font-size:21px} }
+  :root[data-ui="tv"]{font-size:26px}
+  /* Nothing above the ayah: a television is read, not operated, and the top
+     bar was the only thing between the page and the edge of the screen. */
+  body[data-ui="tv"]{--top:0px}
+  body[data-ui="tv"] .top,body[data-ui="tv"] .rail,
+  body[data-ui="tv"] .sbar .acts,body[data-ui="tv"] .searchwrap{display:none}
+  /* The card keeps the transport, the reciter's face to change shaikh, and
+     the way back out. Everything else goes. */
+  body[data-ui="tv"] .ptools{display:contents}
+  body[data-ui="tv"] .ptools > *{display:none}
+  body[data-ui="tv"] #tvmode{display:inline-flex}
+  /* .pqari is hidden from 1200px up, where the rail carries the faces; on a
+     television there is no rail, so it comes back and is the way to swap. */
+  body[data-ui="tv"] .pqari{display:grid;width:3rem;height:3rem}
+  body[data-ui="tv"]{--right:0px;--left:0px;--bottom:0px;--fs-ayah:3.25rem}
+  /* Use the glass. A 38rem measure is right for prose on a laptop and wrong
+     for a mushaf across a room: it threw away 1122px of a 1920px screen and
+     broke one ayah into ten lines that did not fit the height. Wide lines
+     are also how the page itself is set. */
+  body[data-ui="tv"] .stage{padding-inline:3vw}
+  /* Keep a reserved height, matched to the looser line. An unpainted row
+     with no height has no area, an element with no area never reports an
+     intersection, and the lazy font loader therefore never paints it: the
+     ayah stays blank forever. min-height:0 here reintroduced exactly that. */
+  body[data-ui="tv"] .rasm{line-height:1.8;min-height:calc(var(--fs-ayah) * 1.8)}
+  /* Side padding is not decoration here: the focus marker is a 3px bar on
+     the inline-start edge, and zeroing the padding ran the first word of the
+     ayah straight into it. 1.25rem clears it at this scale and costs 65px of
+     a 1805px line. */
+  body[data-ui="tv"] .ayah{border:none;padding:1.5rem 1.25rem}
+  /* The player stops being a bar and becomes a card in the corner, so the
+     ayah keeps the whole screen. */
+  body[data-ui="tv"] .player{inset:auto auto 2rem 2rem;width:auto;height:auto;
+      border:1px solid var(--line);border-radius:1.25rem;padding:.75rem 1rem;
+      box-shadow:0 1rem 3rem rgba(0,0,0,.14);gap:.75rem}
+  /* 12rem was set before the root scale reached the root, so it was really
+     12 laptop rems. At the television size it made the card half the screen. */
+  body[data-ui="tv"] .bar{width:7rem;flex:none}
+  body[data-ui="tv"] .pos{font-size:var(--fs-xs)}
+  body[data-ui="tv"] #tvmode{font-size:var(--fs-xs);padding:.35rem .6rem}
+  body[data-ui="tv"] .pos{min-width:0}
+
+  /* ---------- driving: one ayah, targets you can hit blind ---------- */
+  /* The transport is 80px of button and 5px of progress. At 11rem the bar was
+   176px, so 91 of them were empty paper. 7rem leaves a comfortable margin
+   around the controls and hands the other 64px back to the ayah. */
+  body[data-ui="drive"]{--fs-ayah:2.5rem;--bottom:7rem}
+  /* Nothing on screen that is not the ayah or a control you can hit without
+     looking: no top bar, no tools row, no rails. The one exception is a
+     floating exit, which has to exist precisely because the chrome is gone. */
+  body[data-ui="drive"]{--top:0px}
+  body[data-ui="drive"] .top,body[data-ui="drive"] .ptools,
+  body[data-ui="drive"] .rail,body[data-ui="drive"] .sbar .acts,
+  body[data-ui="drive"] .searchwrap,body[data-ui="drive"] .sbar .meta{display:none}
+  .driveout{display:none}
+  /* Sized and placed to sit inside the surah bar rather than hang off its
+     bottom edge into the ayah. The bar is the one strip of chrome driving
+     mode keeps, so the exit may as well live in it. */
+  body[data-ui="drive"] .driveout{position:fixed;top:.4375rem;
+      inset-inline-end:.625rem;z-index:60;display:inline-flex;
+      align-items:center;gap:.35rem;height:2.25rem;padding:0 .7rem;
+      border-radius:999px;background:var(--paper);
+      border:1px solid var(--line);color:var(--muted);
+      box-shadow:0 .125rem .5rem rgba(0,0,0,.08);font-size:var(--fs-xs)}
+  body[data-ui="drive"] .ayah{opacity:.12}
+  /* The per-ayah actions go: the text, the copy and "from here" are all
+     things to do while stopped, and the ayah itself now starts playback. */
+  body[data-ui="drive"] .arow{display:none}
+  body[data-ui="drive"] .ayah.on{opacity:1}
+  body[data-ui="drive"] .player{height:var(--bottom);flex-wrap:wrap;
+      align-content:center;row-gap:.4rem;padding:.35rem .6rem}
+  body[data-ui="drive"] .pbtn{width:4rem;height:4rem}
+  body[data-ui="drive"] .pbtn .i{width:2rem;height:2rem}
+  body[data-ui="drive"] .pbtn.big{width:5rem;height:5rem}
+  body[data-ui="drive"] .pbtn.big .i{width:2.5rem;height:2.5rem}
+  body[data-ui="drive"] .pqari{width:4rem;height:4rem;display:grid}
+  body[data-ui="drive"] .bar{order:5}
+
+  /* ---------------------------------------------------------------
+     Hover styling only where a pointer can actually hover.
+
+     A touch screen fires :hover on tap and keeps it until something else
+     is tapped, so every button stayed lit after use: pressing القيادة and
+     leaving the mode left the button looking still pressed.
+
+     :focus-within is deliberately not in here, or the ayah's actions would
+     become unreachable from a keyboard.
+     --------------------------------------------------------------- */
+  @media (hover:hover){
+    .icon:hover{background:var(--tint)}
+    .brandlink:hover{background:var(--tint)}
+    .sugg div:hover{background:var(--tint)}
+    .chip:hover{background:#efe7d6}
+    .jz:hover{background:var(--tint)}
+    .pass:hover{background:var(--tint)}
+    .card:hover{background:var(--tint);border-color:#d9cfb8}
+    .pickbtn:hover{background:var(--tint)}
+    .asel:hover,.rhead select:hover{background-color:var(--tint)}
+    .scell:hover{background:var(--tint)}
+    .jzchip:hover{background:#e9e0cd}
+    .ayah:hover{opacity:.8;background:#fdfaf3}
+    .ayah:hover .arow{opacity:1;pointer-events:auto}
+    .mini:hover{background:var(--tint)}
+    .qari:hover{background:var(--tint)}
+    .pbtn:hover:not(:disabled){background:var(--tint)}
+    .tog:hover{background:var(--tint)}
+    .pqari:hover{border-color:var(--mark)}
+    body[data-ui="drive"] .driveout:hover{color:var(--ink);border-color:var(--mark)}
+  }
+  /* With no hover to reveal them, the ayah's actions follow the selection. */
+  @media (hover:none){
+    .ayah.on .arow{opacity:1;pointer-events:auto}
+  }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <!-- The lockup is the way home. A separate house icon beside a logo that
+       did nothing was two controls for one job. -->
+  <button class="brandlink" id="home" title="الرئيسية">
+    <img class="brandmark" src="/brand/mark.svg" alt="" aria-hidden="true">
+    <span class="brand">تِلَاوَة</span>
+  </button>
+  <span class="bsep" aria-hidden="true">|</span>
+  <div class="rasm frag" id="brandayah"></div>
+  <div class="searchwrap">
+    <div class="search">
+      <input id="q" type="search" autocomplete="off"
+             placeholder="أدخل كلمة للبحث في القرآن الكريم">
+      <button id="qgo" title="بحث"></button>
+    </div>
+    <div class="sugg hide" id="sugg"></div>
+  </div>
+  <!-- The menu toggle sits on the same side as the rail it collapses. -->
+  <button class="icon" id="srcbtn" title="المصادر"></button>
+  <button class="icon" id="burger" title="إظهار/إخفاء القائمة"></button>
+</div>
+
+<div class="shell">
+  <aside class="rail r" id="rightrail">
+    <div class="rsec">
+      <h3>القرّاء</h3>
+      <div id="qaris"></div>
+    </div>
+    <div class="taftitle">التفسير · في ظلال القرآن</div>
+    <div class="taf" id="tafsir">
+      <div class="empty" style="padding:24px 0;font-size:12px">اختر آية لعرض تفسيرها</div>
+    </div>
+  </aside>
+
+  <main class="stage" id="stage"></main>
+
+  <aside class="rail l" id="leftrail"></aside>
+</div>
+
+<div class="player">
+  <!-- RTL transport: the bar lays out right-to-left, so prev sits on the right
+       and must point right; next sits on the left and must point left. The
+       LTR glyphs were pointing the wrong way for the side they are on. -->
+  <button class="pbtn" id="prev" title="الآية السابقة"></button>
+  <button class="pbtn big" id="play" title="تشغيل / إيقاف (مسافة)"></button>
+  <button class="pbtn" id="next" title="الآية التالية"></button>
+  <button class="pqari" id="pqari" title="تغيير القارئ"></button>
+  <span class="pos" id="pos">—</span>
+  <div class="bar" id="bar"><i style="width:0"></i></div>
+  <!-- display:contents on a wide screen, so these sit in the player's single
+       row exactly as before; a scrolling second row once the row runs out. -->
+  <div class="ptools" id="ptools">
+    <button class="tog only-narrow" id="gotaf" title="التفسير"></button>
+    <button class="tog" id="pip" title="نافذة عائمة تبقى فوق التطبيقات الأخرى"></button>
+    <button class="tog" id="silent" title="قراءة بتوقيت الشيخ بلا صوت"></button>
+    <button class="tog" id="loop" title="تكرار المدى"></button>
+    <button class="tog" id="speed" title="السرعة"></button>
+    <button class="tog" id="drive" title="وضع القيادة: آية واحدة وأزرار كبيرة"></button>
+    <button class="tog" id="tvmode" title="وضع الشاشة الكبيرة"></button>
+  </div>
+</div>
+
+<!-- Driving mode strips the chrome, so the way out cannot live in it. -->
+<button class="driveout" id="driveout" title="إنهاء وضع القيادة"></button>
+
+<audio id="audio" preload="auto"></audio>
+
+<script>
+const $ = s => document.querySelector(s);
+const el = (t,c) => { const e=document.createElement(t); if(c) e.className=c; return e; };
+const SPEEDS = [1, 1.25, 1.5, 0.75];
+const AR_DIGITS='٠١٢٣٤٥٦٧٨٩';
+const ard = n => String(n).replace(/\d/g, d=>AR_DIGITS[+d]);
+
+let Q=null, A=null, P=null, DU=null, SJ=[], SRC=[], ICONS={};
+const SVGNS='http://www.w3.org/2000/svg';
+function ic(name, cls){
+  const d=ICONS[name];
+  const n=document.createElementNS(SVGNS,'svg');
+  n.setAttribute('class','i'+(cls?' '+cls:''));
+  n.setAttribute('viewBox', d?d.v:'0 -960 960 960');
+  n.setAttribute('aria-hidden','true');
+  n.dataset.icon=name;
+  if(d) d.d.forEach(pd=>{
+    const pe=document.createElementNS(SVGNS,'path');
+    pe.setAttribute('d',pd); n.appendChild(pe);
+  });
+  return n;
+}
+// label + icon in one go
+function btn(cls, icon, text, mir){
+  const b=el('button',cls);
+  if(icon) b.appendChild(ic(icon, mir?'mir':''));
+  if(text){ const t=el('span'); t.textContent=text; b.appendChild(t); }
+  return b;
+}
+let S = { rail:'passages', juzFilter:null, view:'home', surah:null, from:1, to:1, ayah:null, reciter:null,
+          silent:false, loop:false, speed:0, playing:false, queue:[], idx:-1,
+          timer:null, tick:null, renders:0, loaded:-1 };
+
+const LOCAL_HOSTS = ['localhost', '127.0.0.1', '[::1]', ''];
+/* ---------- fonts: never show glyphs before their own page font ---------- */
+const fontReady = new Set(), fontJobs = new Map();
+function pageFont(p){
+  if(!fontJobs.has(p)){
+    // Local: through the server, which caches to app/fonts. Deployed: straight
+    // from quran.com, which serves these with access-control-allow-origin:*.
+    // The proxy only ever existed to keep the cache; it is not a CORS fix.
+    const url = LOCAL_HOSTS.includes(location.hostname)
+      ? `/font/p${p}.woff2`
+      : `https://quran.com/fonts/quran/hafs/v2/woff2/p${p}.woff2`;
+    const ff = new FontFace(`QPC${p}`, `url(${url})`, {display:'block'});
+    fontJobs.set(p, ff.load().then(f=>{document.fonts.add(f); fontReady.add(p); return true;})
+                            .catch(()=>false));
+  }
+  return fontJobs.get(p);
+}
+function paintRasm(node){
+  if(node.dataset.done) return;
+  node.dataset.done='1';
+  const p=+node.dataset.p, parts=node.dataset.g.split(' ');
+  // A whole ayah ends in its rosette; a quoted fragment of one does not, so
+  // only pop a marker when there is one to pop.
+  const mk = node.dataset.frag ? null : parts.pop();
+  if(document.fonts.check && !document.fonts.check(`1em QPC${p}`, node.dataset.g)){
+    node.classList.add('unset');
+    node.style.fontFamily='';          // fall back in a face that reads correctly
+    node.textContent = node.dataset.t || `⟨ خط الصفحة ${p} لا يضبط كل الحروف ⟩`;
+    return;
+  }
+  // Set here, not left to the caller. These codepoints live in Arabic
+  // Presentation Forms, which the interface fonts also cover, so a node that
+  // reaches this line without its page font renders fluent-looking Arabic
+  // that is not the ayah. One caller forgot and the top bar read نَم نَن نَى.
+  node.style.fontFamily=`'QPC${p}'`;
+  node.textContent = parts.join(' ') + (mk ? ' ' : '');
+  if(mk){ const m=el('span','mk'); m.textContent=mk; node.appendChild(m); }
+}
+function ensurePainted(line){
+  const p=+line.dataset.p;
+  if(line.dataset.done) return Promise.resolve(true);
+  return (fontReady.has(p)?Promise.resolve(true):pageFont(p)).then(ok=>{
+    if(ok) paintRasm(line);
+    else { line.classList.add('unset'); line.textContent=`⟨ تعذر تحميل خط الصفحة ${p} ⟩`; }
+    return ok;
+  });
+}
+
+// Fetch a page font only as its ayah nears the viewport. Al-Baqarah spans 48
+// pages, roughly 9MB of fonts, which must not all load to show ayah 1.
+const seer = new IntersectionObserver(es=>{
+  es.forEach(e=>{
+    if(!e.isIntersecting) return;
+    const n=e.target;
+    seer.unobserve(n);
+    ensurePainted(n);
+  });
+}, {rootMargin:'700px 0px'});
+
+/* ---------- arabic ---------- */
+function norm(s){
+  s = s.normalize('NFD').replace(/\p{Mn}/gu,'').replace(/ـ/g,'');
+  s = s.replace(/[آأإٱ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه')
+       .replace(/ؤ/g,'و').replace(/ئ/g,'ي').replace(/ء/g,'');
+  return s.replace(/[^ء-ي ]/g,' ').replace(/\s+/g,' ').trim();
+}
+// Uthmani rasm omits alifs modern spelling writes (ٱلسَّمَٰوَٰتِ vs السماوات),
+// so searching ignores alifs entirely and the two orthographies agree.
+const skel = s => norm(s).replace(/ا/g,'');
+
+function paintStatic(){
+  $('#burger').appendChild(ic('menu'));
+  $('#srcbtn').appendChild(ic('info'));
+  $('#qgo').appendChild(ic('search'));
+  $('#prev').appendChild(ic('skip_previous','mir'));
+  $('#next').appendChild(ic('skip_next','mir'));
+  const lbl=(b,icon,text)=>{ b.textContent='';
+    b.appendChild(ic(icon)); const t=el('span'); t.textContent=text; b.appendChild(t); };
+  lbl($('#silent'),'volume_off','صامت');
+  lbl($('#loop'),'repeat','تكرار');
+  lbl($('#speed'),'speed','×1');
+  lbl($('#pip'),'picture_in_picture_alt','نافذة عائمة');
+  lbl($('#gotaf'),'notes','التفسير');
+  lbl($('#drive'),'play_circle','القيادة');
+  lbl($('#tvmode'),'import_contacts','شاشة كبيرة');
+  lbl($('#driveout'),'close','خروج');
+  if(!('documentPictureInPicture' in window)){
+    $('#pip').disabled = true;
+    $('#pip').title = 'النافذة العائمة تحتاج Chrome 116 أو أحدث';
+  }
+  paint();
+}
+
+/* ---------- boot ---------- */
+async function boot(){
+  [Q,A,P] = await Promise.all([
+    fetch('data/quran.json').then(r=>r.json()),
+    fetch('data/audio.json').then(r=>r.json()),
+    fetch('data/passages.json').then(r=>r.json()).catch(()=>[]),
+  ]);
+  DU = await fetch('data/duas.json').then(r=>r.json()).catch(()=>[]);
+  // Derived from the ۩ already in the mushaf text, not sourced outside it.
+  SJ = await fetch('data/sajdat.json').then(r=>r.json()).catch(()=>[]);
+  SRC = await fetch('data/sources.json').then(r=>r.json()).catch(()=>[]);
+  ICONS = await fetch('data/icons.json').then(r=>r.json()).catch(()=>({}));
+  const cv=ICONS.expand_more;
+  if(cv){
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${cv.v}" fill="#7c7566">`
+             +cv.d.map(x=>`<path d="${x}"/>`).join('')+`</svg>`;
+    document.documentElement.style.setProperty(
+      '--chev', `url("data:image/svg+xml,${encodeURIComponent(svg)}")`);
+  }
+  paintStatic();
+  mountBrandAyah();
+  Q.byId={}; Q.surahs.forEach(s=>Q.byId[s.id]=s);
+  Q.index=[];
+  Q.surahs.forEach(s=>{
+    for(let a=1;a<=s.count;a++){
+      const d=Q.ayat[s.id][a];
+      Q.index.push({s:s.id,a,t:d.t,j:d.j,p:d.p,k:skel(d.t)});
+    }
+  });
+  S.reciter = A.reciters[0].id;
+
+  buildLeft(); buildQaris();
+  // Wide: the burger collapses the rail it sits beside. Narrow: there is no
+  // rail to collapse, so it opens the index as a panel instead. Dropping
+  // الفهرس from the player row would otherwise put the passages, the duas
+  // and the sajdat out of reach on a phone.
+  $('#burger').onclick = ()=>{
+    if(getComputedStyle($('#leftrail')).display === 'none')
+      openPanel('الفهرس', [$('#leftrail')], false, 'index');
+    else document.body.classList.toggle('norail');
+  };
+  $('#srcbtn').onclick = openSources;
+  // The panels hand back the rail's own nodes, so these work at any width:
+  // on a wide screen the rail is already on screen and the panel is simply
+  // another way to reach it.
+  $('#gotaf').onclick  = ()=>openPanel('التفسير · في ظلال القرآن',
+                                       [$('#tafsir')], true, 'tafsir');
+  $('#pqari').onclick  = ()=>openPanel('القرّاء', [$('#qaris')], true, 'qaris');
+  $('#drive').onclick  = ()=>setUI('drive');
+  $('#tvmode').onclick = ()=>setUI('tv');
+  $('#driveout').onclick = ()=>setUI('drive');   // toggles it back off
+  // A television reports a big viewport and a coarse pointer, which no
+  // laptop does. Entering the mode on its own is the point: nobody wants
+  // to hunt for a setting with a remote.
+  if(isTV()){ document.body.dataset.ui='tv';
+              document.documentElement.dataset.ui='tv'; }
+  addEventListener('resize', ()=>{ fitTVBand(); fitTVAyah(); });
+  void document.body.offsetHeight;
+  fitTVBand();
+  $('#home').onclick   = ()=>{ stop(); showHome(); };
+  $('#qgo').onclick    = ()=>{ $('#sugg').classList.add('hide'); runSearch($('#q').value); };
+  $('#q').addEventListener('input', onType);
+  $('#q').addEventListener('keydown', e=>{
+    if(e.key==='Enter'){ $('#sugg').classList.add('hide'); runSearch($('#q').value); }
+    if(e.key==='Escape') $('#sugg').classList.add('hide');
+  });
+  document.addEventListener('click', e=>{
+    if(!e.target.closest('.searchwrap')) $('#sugg').classList.add('hide');
+  });
+  $('#play').onclick = toggle;
+  $('#prev').onclick = ()=>jump(-1);
+  $('#next').onclick = ()=>jump(1);
+  $('#loop').onclick = ()=>{ S.loop=!S.loop; $('#loop').classList.toggle('on',S.loop); };
+  $('#silent').onclick = ()=>{
+    S.silent=!S.silent; $('#silent').classList.toggle('on',S.silent);
+    const was=S.playing, i=S.idx;
+    stopClock(); $('#audio').pause(); S.playing=false; paint();
+    if(was && i>=0) startAt(i);
+  };
+  $('#speed').onclick = ()=>{
+    S.speed=(S.speed+1)%SPEEDS.length;
+    $('#speed').lastChild.textContent='×'+SPEEDS[S.speed];
+    $('#audio').playbackRate=SPEEDS[S.speed];
+    if(S.silent && S.playing){ const i=S.idx; stopClock(); startAt(i); }
+  };
+  $('#pip').onclick = openPip;
+  $('#bar').onclick = e=>{
+    const au=$('#audio'); if(S.silent||!au.duration) return;
+    const r=e.currentTarget.getBoundingClientRect();
+    const f=1-((e.clientX-r.left)/r.width);           // rtl track
+    au.currentTime=Math.max(0,Math.min(1,f))*au.duration;
+  };
+  document.addEventListener('keydown', e=>{
+    if(e.target.matches('input,textarea,select')) return;
+    if(e.code==='Space'){ e.preventDefault(); toggle(); }
+    if(e.key==='ArrowLeft'){ e.preventDefault(); jump(1); }
+    if(e.key==='ArrowRight'){ e.preventDefault(); jump(-1); }
+  });
+  const au=$('#audio');
+  au.addEventListener('ended', advance);
+  au.addEventListener('timeupdate', ()=>{ if(!S.silent&&au.duration) setBar(au.currentTime/au.duration); });
+  window.addEventListener('hashchange', route);
+  route();
+}
+
+/* URL state, so any view is bookmarkable and reloadable:
+   #juz=5   #s=18&a=10   #s=18&f=9&t=11   #q=الرحمن              */
+function route(){
+  const h=new URLSearchParams(location.hash.slice(1));
+  if(h.get('q')){ $('#q').value=h.get('q'); return runSearch(h.get('q')); }
+  if(h.get('s')){
+    const sid=Math.max(1,Math.min(114,+h.get('s')||1));
+    const c=Q.byId[sid].count;
+    const f=h.get('f')?Math.max(1,Math.min(c,+h.get('f'))):1;
+    const t=h.get('t')?Math.max(f,Math.min(c,+h.get('t'))):c;
+    openSurah(sid,f,t,false);
+    const a=h.get('a')?Math.max(1,Math.min(c,+h.get('a'))):null;
+    if(a) requestAnimationFrame(()=>focus(a,true,true));
+    return;
+  }
+  showHome(h.get('juz')?+h.get('juz'):undefined);
+}
+function setHash(str){
+  if(location.hash.slice(1)===str) return;
+  history.replaceState(null,'','#'+str);
+}
+
+/* ---------- left rail ---------- */
+function buildLeft(){
+  const r=$('#leftrail'); r.innerHTML='';
+  const chips=el('div','chips');
+  [['passages','مواضع مشهورة',()=>P.length],
+   ['juz','الأجزاء',()=>30],
+   ['duas','آيات الدعاء',()=>DU.length],
+   ['sajdat','سجدات التلاوة',()=>SJ.length]].forEach(([id,label,n])=>{
+    const b=el('button','chip'+(S.rail===id?' on':''));
+    b.dataset.chip=id;
+    b.textContent=label;
+    const c=el('span','c'); c.textContent=n(); b.appendChild(c);
+    b.onclick=()=>{ S.rail=id; buildLeft(); };
+    chips.appendChild(b);
+  });
+  r.appendChild(chips);
+  const body=el('div'); body.id='railbody'; r.appendChild(body);
+  drawRail();
+}
+
+// One list at a time, chosen by the chips. A juz selection narrows the two
+// index lists, because "the key passages of each juz" is the point of them.
+function drawRail(){
+  const body=$('#railbody'); if(!body) return;
+  body.innerHTML='';
+  const jf=S.juzFilter;
+  if(S.rail==='juz'){
+    Q.juz.forEach(j=>{
+      const b=el('button','jz'+(jf===j.juz?' on':'')); b.dataset.juz=j.juz;
+      const n=el('span','n'); n.textContent=j.juz;
+      const t=el('span'); t.textContent='الجزء '+j.juz;
+      const sub=el('span','sub'); sub.textContent=Q.byId[j.surahs[0][0]].name;
+      b.append(n,t,sub);
+      b.onclick=()=>showHome(j.juz);
+      body.appendChild(b);
+    });
+    return;
+  }
+  // Which list the chips are showing. Duas and places of prostration are
+  // both ayat, so both draw in rasm; the passages are names.
+  const RAILS = {passages:P, duas:DU, sajdat:SJ};
+  const asAyah = S.rail==='duas' || S.rail==='sajdat';
+  const src = RAILS[S.rail] || P;
+  const list = jf ? src.filter(x=>x.juz===jf) : src;
+  const h=el('div','rhead');
+  const lbl=el('span');
+  lbl.textContent={duas:'آيات الدعاء',sajdat:'سجدات التلاوة'}[S.rail]||'مواضع مشهورة';
+  h.appendChild(lbl);
+  // Swap juz from here. Only juz that actually have entries are offered, with
+  // their counts, so an empty pick is impossible.
+  const per={};
+  src.forEach(x=>{ per[x.juz]=(per[x.juz]||0)+1; });
+  const sel=el('select'); sel.id='juzpick';
+  const all=el('option'); all.value=''; all.textContent=`كل الأجزاء (${src.length})`;
+  sel.appendChild(all);
+  Object.keys(per).map(Number).sort((a,b)=>a-b).forEach(j=>{
+    const o=el('option'); o.value=j; o.textContent=`الجزء ${j} (${per[j]})`;
+    sel.appendChild(o);
+  });
+  sel.value = jf && per[jf] ? String(jf) : '';
+  sel.onchange = ()=>{ S.juzFilter = sel.value ? +sel.value : null; drawRail(); };
+  h.appendChild(sel);
+  body.appendChild(h);
+  if(!list.length){
+    const e=el('div');
+    e.style.cssText='font-size:12px;color:var(--muted);padding:4px 10px 10px';
+    e.textContent = {duas:`لا آيات دعاء مُفهرسة في الجزء ${jf}.`,
+                     sajdat:`لا سجدة تلاوة في الجزء ${jf}.`
+                    }[S.rail] || `لا مواضع مُفهرسة في الجزء ${jf}.`;
+    body.appendChild(e); return;
+  }
+  list.forEach(x=>{
+    const b=el('button','pass'); b.dataset.pass=`${x.s}:${x.a}`;
+    if(asAyah){
+      const d=Q.ayat[x.s][x.a];
+      const line=el('div','rasm');
+      line.style.fontFamily=`'QPC${d.p}'`;
+      line.dataset.g=d.g; line.dataset.p=d.p;
+      if(d.g.split(' ').length<=8) line.classList.add('short');
+      b.appendChild(line);
+      seer.observe(line);
+    }else{
+      const t=el('b'); t.textContent=x.name;
+      b.appendChild(t);
+    }
+    const sp=el('span');
+    sp.textContent=`${x.surah} ${x.a}${x.b>x.a?'-'+x.b:''} · جزء ${x.juz} · صفحة ${x.page}`;
+    b.appendChild(sp);
+    b.onclick=()=>openSurah(x.s,x.a,x.b,true);
+    body.appendChild(b);
+  });
+}
+
+/* ---------- reciters ---------- */
+const have  = (r,s,a)=> !!(A.have[r] && A.have[r][s] && A.have[r][s][a]);
+const durOf = (r,s,a)=> (A.dur&&A.dur[r]&&A.dur[r][s]&&A.dur[r][s][a]) || null;
+function countHave(r,s,f,t){ let n=0; for(let a=f;a<=t;a++) if(have(r,s,a)) n++; return n; }
+
+function paintPlayerQari(){
+  const b=$('#pqari'); if(!b) return;
+  const r=A.reciters.find(x=>x.id===S.reciter); if(!r) return;
+  b.innerHTML=''; b.title=`القارئ: ${r.title} — اضغط للتبديل`;
+  if(r.img){
+    const im=document.createElement('img');
+    im.src='/'+r.img.split('/').map(encodeURIComponent).join('/');
+    im.alt=r.title;
+    im.onerror=()=>{ im.remove(); b.textContent=r.title.trim()[0]; };
+    b.appendChild(im);
+  } else b.textContent=r.title.trim()[0];
+}
+
+function buildQaris(){
+  paintPlayerQari();
+  const box=$('#qaris'); box.innerHTML='';
+  A.reciters.forEach(r=>{
+    const b=el('button','qari'+(r.id===S.reciter?' on':''));
+    b.dataset.id=r.id;
+    const av=el('span','av');
+    if(r.img){
+      const im=document.createElement('img');
+      im.src='/'+r.img.split('/').map(encodeURIComponent).join('/');
+      im.alt=r.title;
+      // If the file is missing or unreadable, fall back to the letter badge
+      // rather than leaving an empty circle.
+      im.onerror=()=>{ im.remove(); av.textContent=r.title.trim()[0]; };
+      av.appendChild(im);
+      av.classList.add('photo');
+    } else av.textContent=r.title.trim()[0];
+    const w=el('span');
+    const nm=el('b'); nm.textContent=r.title;
+    const sub=el('span');
+    const total=Object.values(A.have[r.id]||{}).reduce((x,o)=>x+Object.keys(o).length,0);
+    const n=S.surah?countHave(r.id,S.surah,S.from,S.to):null;
+    sub.textContent = S.surah
+      ? (n ? `${n} آية` : 'لا يوجد تلاوة لتلك الآيات')
+      : `${total} آية`;
+    w.append(nm,sub); b.append(av,w);
+    if(S.surah && !n) b.disabled=true;
+    b.onclick=()=>{
+      const keep = S.idx>=0 ? S.queue[S.idx].a : null, was=S.playing;
+      S.reciter=r.id; buildQaris(); buildQueue();
+      if(S.surah) refreshDurLabels();
+      if(was){ const i=S.queue.findIndex(x=>x.a===keep);
+               stopClock(); $('#audio').pause(); startAt(i<0?0:i); }
+      else updatePos();
+    };
+    box.appendChild(b);
+  });
+  const on=box.querySelector('.qari.on');
+  if(on) on.scrollIntoView({block:'nearest'});
+}
+function refreshDurLabels(){
+  document.querySelectorAll('.ayah').forEach(row=>{
+    const a=+row.dataset.ayah, k=row.querySelector('.k'); if(!k) return;
+    const d=Q.ayat[S.surah][a], sec=durOf(S.reciter,S.surah,a);
+    k.textContent=`${S.surah}:${a} · جزء ${d.j} · صفحة ${d.p}`+(sec?` · ${sec.toFixed(0)}ث`:'');
+  });
+}
+
+/* ---------- home ---------- */
+// One grid builder, used by the home view and by the chooser drawer.
+function buildGrid(onPick){
+  const w=el('div','wrap');
+  Q.juz.forEach(j=>{
+    const h=el('div','jhead'); h.id='juz'+j.juz;
+    const t=el('h2'); t.textContent='الجزء '+j.juz;
+    const names=j.surahs.map(x=>Q.byId[x[0]].name);
+    const sp=el('span');
+    sp.textContent = names.length>3
+      ? `${names[0]} … ${names[names.length-1]} · ${names.length} سور`
+      : names.join(' · ');
+    h.append(t,sp); w.appendChild(h);
+    const g=el('div','grid');
+    j.surahs.forEach(([sid,a,b])=>{
+      const su=Q.byId[sid];
+      const c=el('button','card'); c.dataset.surah=sid;
+      const num=el('span','num'); num.textContent=sid;
+      const mid=el('span');
+      const nm=el('div','nm'); nm.textContent=su.name;
+      const me=el('div','meta');
+      me.textContent = (a===1&&b===su.count) ? `${su.count} آية` : `الآيات ${a}-${b}`;
+      mid.append(nm,me);
+      const av=el('span','av');
+      A.reciters.forEach((r,i)=>{
+        const dd=el('span','dot'+(countHave(r.id,sid,a,b)?'':' off'));
+        dd.title=r.title; av.appendChild(dd);
+        if(i<A.reciters.length-1) av.append(' ');
+      });
+      c.append(num,mid,av);
+      c.onclick=()=>onPick(sid,a,b);
+      g.appendChild(c);
+    });
+    w.appendChild(g);
+  });
+  return w;
+}
+
+function scrollToCell(box,surah){
+  const n=box.querySelector(`.scell[data-surah="${surah}"]`);
+  if(!n) return;
+  const top = box.scrollTop + (n.getBoundingClientRect().top
+                               - box.getBoundingClientRect().top) - 70;
+  box.scrollTo({top:Math.max(0,top),behavior:'instant'});
+}
+
+function scrollToJuzIn(box,juz){
+  const n=box.querySelector('#juz'+juz);
+  if(!n) return;
+  // Measured from rects, not offsetTop: offsetTop is relative to the nearest
+  // positioned ancestor, which inside the drawer is the sheet rather than the
+  // scroller, so it overshot by the header and chip-row heights.
+  // 'auto' would defer to CSS scroll-behavior (smooth here) and never settle
+  // for a programmatic jump; 'instant' actually jumps.
+  const top = box.scrollTop + (n.getBoundingClientRect().top
+                               - box.getBoundingClientRect().top) - 6;
+  box.scrollTo({top:Math.max(0,top),behavior:'instant'});
+}
+
+/* ---------- panels: the rails, relocated rather than rebuilt ----------
+   Below 1200px there is no room for the side rails, and hiding them is what
+   made the tafsir and the index unreachable rather than moved. So the real
+   nodes are lifted into the sliding panel and put back when it closes. They
+   keep their ids, so buildQaris(), loadTafsir() and drawRail() go on writing
+   to the same elements wherever they currently live, and nothing has to be
+   built twice or kept in sync. */
+let parked = [];
+/* Which panel is open, if any. Tapping the button that opened it closes it
+   again; tapping a different one switches. Without a name to compare, every
+   opener could only see "something is open" and either refused to switch or
+   closed and immediately reopened itself. */
+function currentPanel(){
+  const sh=document.getElementById('sheet');
+  return sh ? (sh.dataset.panel || '') : null;
+}
+// true  -> this button owned the open panel, which is now shut; stop here.
+// false -> nothing was open, or something else was and has been closed.
+function togglePanel(key){
+  const cur=currentPanel();
+  if(cur===null) return false;
+  closeSheet();
+  return cur===key;
+}
+function openPanel(title, nodes, up=true, key=title){
+  if(togglePanel(key)) return;
+  const clip=el('div','sheetclip'); clip.id='sheetclip';
+  const sheet=el('div','sheet'+(up?' up':'')); sheet.id='sheet';
+  sheet.dataset.panel=key;
+  const hd=el('header');
+  const b=el('b'); b.textContent=title;
+  const sp=el('span','sp');
+  const x=btn('mini','close','إغلاق'); x.onclick=closeSheet;
+  hd.append(b,sp,x);
+  const scroll=el('div','sheetscroll');
+  nodes.filter(Boolean).forEach(n=>{
+    parked.push({n, parent:n.parentNode, next:n.nextSibling});
+    scroll.appendChild(n);
+  });
+  sheet.append(hd,scroll); clip.appendChild(sheet);
+  document.body.appendChild(clip);
+  void clip.offsetHeight;
+  document.body.classList.add('sheeton');
+  document.addEventListener('keydown',sheetEsc);
+}
+// Whatever a panel borrowed goes home, or the next render writes into a node
+// that is no longer in the document and the rail comes back empty.
+function returnParked(){
+  parked.forEach(({n,parent,next})=>{ if(parent) parent.insertBefore(n,next); });
+  parked = [];
+}
+
+const UIPREF='tilawat.ui';
+function savedUI(){
+  try{ return localStorage.getItem(UIPREF); }catch(e){ return null; }
+}
+/* A big screen gets the big layout without being asked for it: nobody wants
+   to hunt for a setting with a remote in their hand. The pointer used to
+   have to be coarse as well, which ruled out every television driven by a
+   keyboard or a phone app, so width alone decides.
+
+   A choice beats the guess. Once the mode has been turned on or off by hand
+   that is remembered, and the screen size stops arguing with it. */
+function isTV(){
+  if(document.body.dataset.ui) return document.body.dataset.ui==='tv';
+  const saved=savedUI();
+  if(saved!==null) return saved==='tv';
+  return matchMedia('(min-width:1700px)').matches;
+}
+/* Keep the floating card off the Quran.
+
+   In television mode the player stops being a bar and --bottom goes to 0, so
+   the reading column runs the full height and the last ayah ends up behind
+   the card. The card's height depends on what is in it, so the band is
+   measured rather than guessed, and re-measured when the window changes. */
+function fitTVBand(){
+  const b=document.body;
+  if(b.dataset.ui!=='tv'){ b.style.removeProperty('--bottom'); return; }
+  const pl=document.querySelector('.player');
+  if(!pl) return;
+  const top=pl.getBoundingClientRect().top;
+  b.style.setProperty('--bottom', Math.ceil(window.innerHeight - top + 12)+'px');
+}
+
+/* On a television the focused ayah has to fit, whole, on the screen.
+
+   There is no scrolling with a remote in your hand, so an ayah that runs off
+   the bottom is simply an ayah you cannot read. The type therefore shrinks
+   until the ayah fits the space between the surah bar and the floating card.
+   Al-Baqarah 282 is the longest in the Quran and still lands well above the
+   floor; most ayat never shrink at all. */
+const TV_MIN_PX = 24;
+function fitTVAyah(){
+  if(document.body.dataset.ui!=='tv') return;
+  const st=$('#stage'); if(!st) return;
+  // Any ayah sized on a previous focus goes back to the mode default, or the
+  // shrink from one long ayah would stick to every ayah after it.
+  st.querySelectorAll('.rasm[style*="font-size"]').forEach(x=>x.style.fontSize='');
+  const n=st.querySelector('.ayah.on'); if(!n) return;
+  const line=n.querySelector('.rasm');
+  if(!line || !line.dataset.done) return;          // nothing to measure yet
+  const bar=st.querySelector('.sbar');
+  const avail=st.clientHeight - (bar?bar.getBoundingClientRect().height:0) - 16;
+  if(n.getBoundingClientRect().height <= avail) return;
+  let px=parseFloat(getComputedStyle(line).fontSize);
+  while(px > TV_MIN_PX && n.getBoundingClientRect().height > avail){
+    px -= 2; line.style.fontSize=px+'px';
+  }
+}
+
+function setUI(mode){
+  const b=document.body;
+  if(b.dataset.ui===mode) delete b.dataset.ui; else b.dataset.ui=mode;
+  // rem is measured from the root, not from body, so the scale rule has to
+  // be able to match <html>. Setting the mode only on <body> left the whole
+  // device scale behind: a television was still typeset at the laptop size.
+  if(b.dataset.ui) document.documentElement.dataset.ui=b.dataset.ui;
+  else delete document.documentElement.dataset.ui;
+  try{ localStorage.setItem(UIPREF, b.dataset.ui || ''); }catch(e){}
+  document.querySelectorAll('#drive,#tvmode').forEach(x=>
+    x.classList.toggle('on', x.id==='drive' ? b.dataset.ui==='drive'
+                                            : b.dataset.ui==='tv'));
+  // Reading offsetHeight flushes the new mode's layout, so the band is
+  // measured against the card as it now is. requestAnimationFrame would read
+  // the same numbers eventually, but it does not fire at all on a page that
+  // is not rendering, and the reserve was silently never applied there.
+  void document.body.offsetHeight;
+  fitTVBand();
+  fitTVAyah();
+  // The focused ayah must stay on screen when the type size changes under it.
+  if(S.view==='read' && S.ayah) focus(S.ayah,false,true);
+  paint();
+}
+
+/* ---------- the basmalah above a surah ----------
+   Not part of ayah 1 in this source, and not stored per surah either: the
+   mushaf sets it as its own line above the first ayah. The one place it
+   exists in the data as rasm is Al-Fatihah 1:1, where it *is* ayah 1, so the
+   glyphs are taken from there with its rosette dropped. That is page 1's
+   cutting of the basmalah rather than each surah's own page, which is the
+   same hand and the only mushaf-accurate option the data allows.
+
+   Shown for every surah the data flags as having one, which is all but
+   At-Tawbah and Al-Fatihah: At-Tawbah has none, and in Al-Fatihah it is
+   already on screen as ayah 1. Reciters sound it inside the ayah 1 audio, so
+   the line matches what is heard. */
+function bismGlyphs(){
+  const g = Q.ayat[1][1].g.split(' ');
+  return g.slice(0, -1).join(' ');          // drop the ayah 1 rosette
+}
+function bismLine(){
+  const d=el('div','bism');
+  const line=el('div','rasm frag');
+  line.dataset.g=bismGlyphs(); line.dataset.p='1'; line.dataset.frag='1';
+  line.dataset.t=Q.ayat[1][1].t;
+  d.appendChild(line);
+  ensurePainted(line);
+  return d;
+}
+
+/* ---------- the ayah this was built around ----------
+   2:121, the three words يَتْلُونَهُۥ حَقَّ تِلَاوَتِهِۦٓ, drawn in the rasm of
+   the page they actually sit on rather than typed out in a UI font. It sits
+   beside the name, past a divider, so the two read as separate things: the
+   app is called تلاوة, and this is the ayah it is named for. The citation is
+   on hover rather than on screen, because the top bar has no room for it.
+   If page 19's font will not load it falls back to the Uthmani text, which is
+   still correct, never to glyph codepoints in a substitute face. */
+const EPIGRAPH = { g:'\uFC66 \uFC67 \uFC68', p:19,
+                   t:'يَتْلُونَهُۥ حَقَّ تِلَاوَتِهِۦٓ', cite:'البقرة ٢:١٢١' };
+
+function mountBrandAyah(){
+  const line=$('#brandayah');
+  if(!line) return;
+  line.dataset.g=EPIGRAPH.g; line.dataset.p=String(EPIGRAPH.p);
+  line.dataset.t=EPIGRAPH.t; line.dataset.frag='1';
+  line.title=EPIGRAPH.cite;
+  ensurePainted(line);
+}
+
+function showHome(scrollToJuz){
+  S.view='home'; S.surah=null; S.queue=[]; S.idx=-1;
+  S.juzFilter = scrollToJuz || null;
+  drawRail();
+  const st=$('#stage'); st.innerHTML=''; st.scrollTop=0;
+  st.appendChild(buildGrid((sid,a,b)=>openSurah(sid,a,b,false)));
+  buildQaris(); updatePos();
+  if(scrollToJuz) scrollToJuzIn(st,scrollToJuz);
+  setHash(scrollToJuz?('juz='+scrollToJuz):'');
+  document.body.dataset.view='home';
+  document.body.dataset.render=String(++S.renders);
+}
+
+// Every surah is on screen at once, so a juz chip tints the surahs it covers
+// rather than only scrolling, which did nothing visible when nothing scrolled.
+function markJuz(scope, juz){
+  const ids = juz ? new Set(Q.juz[juz-1].surahs.map(x=>x[0])) : new Set();
+  scope.querySelectorAll('.scell').forEach(c=>
+    c.classList.toggle('injuz', ids.has(+c.dataset.surah)));
+}
+
+function buildSurahTable(onPick){
+  const g=el('div','stable');
+  Q.surahs.forEach(su=>{
+    const c=el('button','scell'+(su.id===S.surah?' on':''));
+    c.dataset.surah=su.id;
+    const n=el('span','n'); n.textContent=ard(su.id);
+    const nm=el('span','nm'); nm.textContent=su.name;
+    c.append(n,nm);
+    c.onclick=()=>onPick(su.id,1,su.count);
+    g.appendChild(c);
+  });
+  return g;
+}
+
+/* ---------- where everything came from ----------
+   Not a feature so much as an admission. The app ships a text edition, a
+   tafsir, eleven reciters, and three curated lists, and until now none of it
+   said where it came from except the tafsir. Two of those lists are this
+   project's own derivation rather than anything published, which the reader
+   has a right to know before leaning on them.
+   It opens in the same slide panel the surah chooser uses, so it costs the
+   interface nothing until it is asked for. */
+function openSources(){
+  if(togglePanel('sources')) return;
+  const clip=el('div','sheetclip'); clip.id='sheetclip';
+  const sheet=el('div','sheet'); sheet.id='sheet';
+  sheet.dataset.panel='sources';
+  const hd=el('header');
+  const b=el('b'); b.textContent='المصادر';
+  const sp=el('span','sp');
+  const x=btn('mini','close','إغلاق'); x.onclick=closeSheet;
+  hd.append(b,sp,x);
+  const scroll=el('div','sheetscroll');
+  (SRC||[]).forEach(r=>{
+    const row=el('div','srcrow');
+    const k=el('b'); k.textContent=r.k;
+    const t=el('p'); t.textContent=r.t;
+    row.append(k,t);
+    // A source can cite more than one place. The reciter pages are pulled
+    // from the registry rather than written out here, so adding a url to a
+    // reciter is all it takes for it to appear.
+    const links = (r.u ? [{t:r.u.replace(/^https?:\/\//,''), u:r.u}] : []);
+    if(r.reciters)
+      (A?.reciters || []).filter(x=>x.url)
+        .forEach(x=>links.push({t:x.title, u:x.url}));
+    if(links.length){
+      const wrap=el('div','srclinks');
+      links.forEach(l=>{
+        const a=el('a'); a.href=l.u; a.target='_blank'; a.rel='noreferrer';
+        a.textContent=l.t; a.appendChild(ic('open_in_new'));
+        wrap.appendChild(a);
+      });
+      row.appendChild(wrap);
+    }
+    scroll.appendChild(row);
+  });
+  sheet.append(hd,scroll); clip.appendChild(sheet);
+  // Same mechanics as the surah drawer, because they are the same drawer:
+  // the clip is fixed to the ayah panel's box and parented to <body>, and
+  // the slide is driven by body.sheeton, not by a class on the sheet. An
+  // earlier version appended to #stage and added a class no rule matched,
+  // so the panel was built correctly and left sitting above the viewport.
+  document.body.appendChild(clip);
+  // Reading offsetHeight flushes layout, so the sheet is laid out at
+  // translateY(-100%) before the class lands and the transition has a start
+  // to animate from. Doing it in requestAnimationFrame instead left the
+  // panel built, parented and populated but never slid into view.
+  void clip.offsetHeight;
+  document.body.classList.add('sheeton');
+  document.addEventListener('keydown',sheetEsc);
+}
+
+/* ---------- chooser drawer ---------- */
+function openSheet(){
+  if(togglePanel('surah')) return;
+  document.querySelectorAll('.sheetclip').forEach(x=>x.remove());  // any leftovers
+  const clip=el('div','sheetclip'); clip.id='sheetclip';
+  const sheet=el('div','sheet'); sheet.id='sheet';
+  sheet.dataset.panel='surah';
+  const hd=el('header');
+  const b=el('b'); b.textContent='اختر السورة';
+  const sp=el('span','sp');
+  const x=btn('mini','close','إغلاق'); x.onclick=closeSheet;
+  hd.append(b,sp,x);
+  const row=el('div','jzrow');
+  const scroll=el('div','sheetscroll');
+  Q.juz.forEach(j=>{
+    const c=el('button','jzchip'); c.dataset.jz=j.juz; c.textContent=ard(j.juz);
+    c.title='الجزء '+j.juz;
+    c.onclick=()=>{
+      const off = c.classList.contains('on');          // clicking it again clears
+      row.querySelectorAll('.jzchip').forEach(y=>y.classList.toggle('on', !off && y===c));
+      markJuz(scroll, off ? null : j.juz);
+      if(!off) scrollToCell(scroll, j.surahs[0][0]);
+    };
+    row.appendChild(c);
+  });
+  scroll.appendChild(buildSurahTable((sid,a,b)=>{ closeSheet(); openSurah(sid,a,b,false); }));
+  sheet.append(hd,row,scroll);
+  clip.appendChild(sheet);
+  document.body.appendChild(clip);
+  // Flush layout, then open. The other two panels were moved off
+  // requestAnimationFrame already; this one was missed, and on a page that
+  // is not actively rendering the callback never runs, so the drawer was
+  // built, filled and left parked above the viewport.
+  void clip.offsetHeight;
+  document.body.classList.add('sheeton');
+  if(S.surah){
+    const j=Q.ayat[S.surah][S.from].j;
+    const c=row.querySelector(`.jzchip[data-jz="${j}"]`);
+    if(c) c.classList.add('on');
+    markJuz(scroll, j);                                 // show the juz on open
+    // Once now (reading a rect forces layout, so this is already accurate) and
+    // again next frame, after the opening transform has settled.
+    scrollToCell(scroll,S.surah);
+    void scroll.offsetHeight;
+    scrollToCell(scroll,S.surah);
+    scroll.dataset.at=S.surah;
+  }
+  document.addEventListener('keydown',sheetEsc);
+}
+function closeSheet(){
+  returnParked();
+  document.body.classList.remove('sheeton');
+  document.removeEventListener('keydown',sheetEsc);
+  const n=document.getElementById('sheetclip');
+  if(!n || n.dataset.closing) return;
+  // Let it slide back up, then drop it. The removal is unconditional and tied
+  // to this exact node: an earlier version only removed it when the body had
+  // no 'sheeton' class, so any later re-open stranded the old node in the DOM.
+  n.dataset.closing='1';
+  n.id='';                                   // free the id for the next open
+  const sh=n.firstElementChild;
+  if(sh) sh.id='';                           // ...and the sheet inside it
+  const drop=()=>n.remove();
+  n.firstElementChild.addEventListener('transitionend', drop, {once:true});
+  setTimeout(drop, 400);
+}
+function sheetEsc(e){ if(e.key==='Escape') closeSheet(); }
+
+/* ---------- reading ---------- */
+function openSurah(sid,from,to,focusFirst){
+  const s=Q.byId[sid];
+  S.view='read'; S.surah=sid; S.from=from||1; S.to=to||s.count;
+  stop();
+  if(!countHave(S.reciter,sid,S.from,S.to)){
+    const alt=A.reciters.find(r=>countHave(r.id,sid,S.from,S.to));
+    if(alt) S.reciter=alt.id;
+  }
+  const st=$('#stage'); st.innerHTML=''; st.scrollTop=0;
+  closeSheet();
+  const bar=el('div','sbar');
+
+  // Surah name opens the chooser drawer. Arabic name only: the Latin one was
+  // noise in a bar that is already dense.
+  const pick=el('button','pickbtn'); pick.id='picksurah';
+  const pn=el('span','n'); pn.textContent=sid;
+  const pname=el('span'); pname.textContent=s.name;
+  pick.append(pn,pname,ic('expand_more'));
+  pick.title='اختر سورة أخرى';
+  pick.onclick=openSheet;
+
+  const l1=el('span','lab'); l1.textContent='من آية';
+  const fsel=el('select','asel'); fsel.id='fromsel';
+  const l2=el('span','lab'); l2.textContent='إلى';
+  const tsel=el('select','asel'); tsel.id='tosel';
+
+  for(let a=1;a<=s.count;a++){
+    const o=el('option'); o.value=a; o.textContent=a; fsel.appendChild(o);
+    const o2=el('option'); o2.value=a; o2.textContent=a; tsel.appendChild(o2);
+  }
+  fsel.value=S.from; tsel.value=S.to;
+  fsel.onchange=()=>{ const f=+fsel.value; openSurah(sid,f,Math.max(f,S.to),true); };
+  tsel.onchange=()=>{ const t2=+tsel.value; openSurah(sid,Math.min(S.from,t2),t2,false); };
+
+  const m=el('span','meta');
+  m.textContent=`${S.to-S.from+1} آية · جزء ${Q.ayat[sid][S.from].j}`
+              + ` · صفحة ${Q.ayat[sid][S.from].p}`
+              + (Q.ayat[sid][S.to].p!==Q.ayat[sid][S.from].p?`-${Q.ayat[sid][S.to].p}`:'');
+
+  const sp=el('span','sp');
+  // RTL: the surah starts on the right and ends on the left, so "to the
+  // start" points right and "to the end" points left. Both icons are
+  // mirrored by .mir, which flips what each name draws.
+  const all=btn('mini','arrow_back','من أول السورة','mir'); all.id='fullsurah';
+  all.onclick=()=>openSurah(sid,1,S.to,false);
+  const end=btn('mini','arrow_forward','إلى آخر السورة','mir'); end.id='tillend';
+  end.onclick=()=>openSurah(sid,S.from,s.count,false);
+  const cp=btn('mini','content_copy','نسخ المدى');
+  cp.onclick=()=>{
+    const out=[]; for(let a=S.from;a<=S.to;a++) out.push(`${Q.ayat[sid][a].t} (${sid}:${a})`);
+    copy(out.join('\n'),cp,'نسخ المدى','content_copy');
+  };
+  const acts=el('span'); acts.className='acts'; acts.append(all,end,cp);
+  bar.append(pick,l1,fsel,l2,tsel,m,sp,acts); st.appendChild(bar);
+
+  if(S.from===1 && s.bismillah) st.appendChild(bismLine());
+  for(let a=S.from;a<=S.to;a++) st.appendChild(ayahRow(sid,a));
+
+  buildQaris(); buildQueue(); updatePos();
+  S.juzFilter = Q.ayat[sid][S.from].j;
+  drawRail();
+  setHash(`s=${sid}&f=${S.from}&t=${S.to}`);
+  document.body.dataset.view='read';
+  document.body.dataset.render=String(++S.renders);
+  if(focusFirst) focus(S.from,true,true); else loadTafsir(sid,S.from);
+}
+
+function ayahRow(sid,a){
+  const d=Q.ayat[sid][a];
+  const row=el('div','ayah'); row.id='a'+a; row.dataset.ayah=a;
+  const line=el('div','rasm');
+  line.style.fontFamily=`'QPC${d.p}'`;
+  line.dataset.g=d.g; line.dataset.p=d.p;
+  row.appendChild(line); seer.observe(line);
+
+  const tools=el('div','arow');
+  const k=el('span','k');
+  const sec=durOf(S.reciter,sid,a);
+  k.textContent=`${sid}:${a} · جزء ${d.j} · صفحة ${d.p}`+(sec?` · ${sec.toFixed(0)}ث`:'');
+  const bp=btn('mini','play_circle','من هنا');
+  bp.onclick=e=>{ e.stopPropagation(); const i=S.queue.findIndex(x=>x.a===a);
+                  if(i>=0){ stopClock(); $('#audio').pause(); startAt(i); } };
+  const bc=btn('mini','content_copy','نسخ');
+  bc.onclick=e=>{ e.stopPropagation(); copy(d.t,bc,'نسخ','content_copy'); };
+  const bt=btn('mini','notes','النص');
+  const u=el('div','uth hide'); u.textContent=d.t;
+  bt.onclick=e=>{ e.stopPropagation(); u.classList.toggle('hide'); };
+  tools.append(k,bp,bc,bt);
+  row.append(tools,u);
+  // Driving: a tap on the ayah is "play from here". Reaching a small
+  // button while moving is not reasonable, and the ayah is the one target
+  // on screen large enough to hit without looking.
+  row.onclick=()=>{
+    if(document.body.dataset.ui==='drive'){
+      const i=S.queue.findIndex(x=>x.a===a);
+      if(i>=0){ stopClock(); $('#audio').pause(); startAt(i); return; }
+    }
+    focus(a,false);
+  };
+  return row;
+}
+
+/* Put the ayah under the surah bar, not behind it.
+
+   scrollIntoView({block:'center'}) centres the element in the scroller, which
+   is right while the ayah is shorter than the view and wrong the moment it is
+   not: centring something taller than the window puts its first line above
+   the top edge, where the sticky surah bar is. On a phone that is the normal
+   case, so every advance landed the start of the ayah out of sight.
+
+   So: centre it in the space below the bar when it fits, and otherwise align
+   its first line just under the bar and let the rest run down the screen. */
+function scrollToAyah(n, behavior){
+  const st=$('#stage'); if(!st||!n) return;
+  const bar=st.querySelector('.sbar');
+  const barH=bar ? bar.getBoundingClientRect().height : 0;
+  const sr=st.getBoundingClientRect(), nr=n.getBoundingClientRect();
+  const top=nr.top - sr.top + st.scrollTop;      // the ayah, in content space
+  const view=st.clientHeight - barH;             // what is actually visible
+  const lead=Math.round(barH + 8);
+  const target = nr.height >= view - 16
+    ? top - lead                                  // taller than the view
+    : top - barH - (view - nr.height)/2;          // comfortably inside it
+  st.scrollTo({top:Math.max(0,target), behavior});
+}
+
+function focus(a, scroll, jump){
+  S.ayah=a;
+  if(S.surah) setHash(`s=${S.surah}&f=${S.from}&t=${S.to}&a=${a}`);
+  document.querySelectorAll('.ayah').forEach(r=>r.classList.toggle('on',+r.dataset.ayah===a));
+  const n=document.getElementById('a'+a);
+  if(scroll && n){
+    // A smooth scroll to a distant ayah travels through every ayah between,
+    // the lazy observer paints each one, and a painted ayah grows from its
+    // reserved single-line height to its real height. The target slides away
+    // and the scroll stops short. A jump does not traverse, so nothing in
+    // between is painted and nothing moves.
+    const go=b=>{ fitTVAyah(); scrollToAyah(n,b); };
+    go(jump?'instant':'smooth');
+    const line=n.querySelector('.rasm');
+    // The fit can only be measured once the page font has arrived and the
+    // real line count is known, so it is redone when the paint lands.
+    if(line) ensurePainted(line).then(()=>{ void n.offsetHeight; go('instant'); });
+  }
+  // Pressing play should continue from the ayah being looked at, not ayah 1.
+  if(!S.playing){
+    const i=S.queue.findIndex(x=>x.a===a);
+    if(i>=0){ S.idx=i; updatePos(); }
+  }
+  loadTafsir(S.surah,a);
+  syncPip();
+}
+
+/* ---------- tafsir ---------- */
+let tafSeq=0;
+async function loadTafsir(s,a){
+  if(!s||!a) return;
+  const box=$('#tafsir'), seq=++tafSeq;
+  box.innerHTML='<div class="empty" style="padding:20px 0;font-size:12px">… جارٍ التحميل</div>';
+  try{
+    const r=await fetch(`/tafsir/${s}/${a}`);
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    const d=await r.json();
+    if(seq!==tafSeq) return;
+    box.innerHTML='';
+    const src=el('div','src');
+    src.textContent=`في ظلال القرآن · سيد قطب — ${Q.byId[s].name} ${a} `;
+    const lk=document.createElement('a');
+    lk.href=`https://quran-tafsir.net/qotb/sura${s}-aya${a}.html`;
+    lk.target='_blank'; lk.rel='noreferrer'; lk.title='المصدر';
+    lk.appendChild(ic('open_in_new')); src.appendChild(lk);
+    const b=el('div','body');
+    b.textContent=d.text || 'لا يوجد نص تفسير لهذه الآية في هذا المصدر.';
+    box.append(src,b); box.scrollTop=0;
+  }catch(e){
+    if(seq!==tafSeq) return;
+    box.innerHTML=`<div class="empty" style="padding:20px 0;font-size:12px">تعذر جلب التفسير (${e.message})</div>`;
+  }
+}
+
+/* ---------- search ---------- */
+function matches(term,limit){
+  const k=skel(term||''); if(k.length<2) return [];
+  const out=[];
+  for(const v of Q.index){ if(v.k.includes(k)){ out.push(v); if(out.length>=limit) break; } }
+  return out;
+}
+function snippet(text,term){
+  const words=text.split(/\s+/), k=skel(term);
+  let hit=words.findIndex((w,i)=>skel(words.slice(i,i+6).join(' ')).includes(k));
+  if(hit<0) hit=0;
+  return words.slice(Math.max(0,hit-2),hit+8).join(' ');
+}
+function onType(){
+  const t=$('#q').value.trim(), box=$('#sugg');
+  if(skel(t).length<2){ box.classList.add('hide'); return; }
+  const res=matches(t,8);
+  box.innerHTML='';
+  if(!res.length){ box.classList.add('hide'); return; }
+  res.forEach(v=>{
+    const d=el('div');
+    d.textContent=snippet(v.t,t);
+    const k=el('span','k');
+    k.textContent=`${Q.byId[v.s].name} ${v.a} · جزء ${v.j} · ص ${v.p}`;
+    d.appendChild(k);
+    d.onclick=()=>{ box.classList.add('hide'); goto(v.s,v.a); };
+    box.appendChild(d);
+  });
+  box.classList.remove('hide');
+}
+function goto(s,a){
+  openSurah(s,1,Q.byId[s].count,false);
+  requestAnimationFrame(()=>focus(a,true,true));
+}
+function runSearch(term){
+  term=(term||'').trim();
+  if(skel(term).length<2) return;
+  S.view='search'; S.surah=null; stop();
+  const res=matches(term,400);
+  const st=$('#stage'); st.innerHTML=''; st.scrollTop=0;
+  const w=el('div','wrap');
+  const h=el('div','jhead');
+  const t=el('h2'); t.textContent=`نتائج البحث عن «${term}»`;
+  const c=el('span'); c.textContent=`${res.length}${res.length>=400?'+':''} آية`;
+  h.append(t,c); w.appendChild(h);
+  if(!res.length){ const e=el('div','empty'); e.textContent='لا توجد نتائج.'; w.appendChild(e); }
+  res.forEach(v=>{
+    const row=el('button','card'); row.dataset.hit=`${v.s}:${v.a}`;
+    row.style.cssText='display:block;width:100%;margin-bottom:8px;padding:12px 14px';
+    const meta=el('div','meta');
+    meta.textContent=`${Q.byId[v.s].name} · آية ${v.a} · جزء ${v.j} · صفحة ${v.p}`;
+    const body=el('div','qtext');
+    body.style.cssText='font-size:18px;line-height:2.1;margin-top:6px';
+    body.textContent=v.t;
+    row.append(meta,body);
+    row.onclick=()=>goto(v.s,v.a);
+    w.appendChild(row);
+  });
+  st.appendChild(w);
+  buildQaris(); updatePos();
+  setHash('q='+encodeURIComponent(term));
+  document.body.dataset.view='search';
+  document.body.dataset.render=String(++S.renders);
+}
+
+/* ---------- clipboard: always the Uthmani Unicode, never the glyphs ---------- */
+async function copy(text,b,label,icon){
+  let ok=false;
+  try{ await navigator.clipboard.writeText(text); ok=true; }
+  catch(e){
+    const ta=el('textarea'); ta.value=text; ta.style.cssText='position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try{ ok=document.execCommand('copy'); }catch(_){}
+    ta.remove();
+  }
+  if(b){
+    b.textContent = ok?'نُسخ ✓':'تعذر ✕';
+    setTimeout(()=>{
+      b.textContent='';
+      if(icon) b.appendChild(ic(icon));
+      const t=el('span'); t.textContent=label; b.appendChild(t);
+    },1200);
+  }
+}
+
+/* ---------- floating mini window ----------
+   A Document Picture-in-Picture window: a real OS window that stays on top
+   while the browser is minimised or behind another app, holding live DOM
+   rather than a video. The audio element stays in the main page, so the
+   buttons here drive exactly the same playback. */
+let PIP=null;
+
+const PIP_CSS = `
+ *{margin:0;padding:0;box-sizing:border-box}
+ body{background:#FCF8F1;color:#1A1A2D;direction:rtl;
+      font-family:'Alan Sans',-apple-system,sans-serif;
+      height:100%;display:flex;flex-direction:column}
+ .t{font-size:11px;color:#7c7566;padding:9px 12px 0;display:flex;gap:8px;align-items:baseline}
+ .t b{font-size:13px;color:#1A1A2D}
+ .a{flex:1;display:grid;place-items:center;padding:4px 14px;min-height:0;overflow:hidden}
+ .r{font-size:27px;line-height:1.95;text-align:center;direction:rtl;
+    unicode-bidi:bidi-override}
+ .r .mk{color:#CDAA55}
+ .u{font-family:'Estedad',serif;font-size:15px;line-height:2;text-align:center}
+ .c{display:flex;gap:4px;align-items:center;justify-content:center;
+    padding:7px;border-top:1px solid #e6dfcf}
+ .c button{width:34px;height:34px;border:none;background:none;border-radius:50%;
+           display:grid;place-items:center;cursor:pointer;color:#1A1A2D}
+ .c button:hover{background:#f4eee0}
+ .c button.big{width:40px;height:40px;background:#1A1A2D;color:#FCF8F1}
+ .c svg{width:20px;height:20px;fill:currentColor}
+ .c .big svg{width:22px;height:22px}
+ .mir{transform:scaleX(-1)}`;
+
+function pipIcon(doc,name,cls){
+  const d=ICONS[name];
+  const n=doc.createElementNS(SVGNS,'svg');
+  n.setAttribute('viewBox', d?d.v:'0 -960 960 960');
+  if(cls) n.setAttribute('class',cls);
+  n.dataset.icon=name;
+  if(d) d.d.forEach(pd=>{
+    const pe=doc.createElementNS(SVGNS,'path'); pe.setAttribute('d',pd); n.appendChild(pe);
+  });
+  return n;
+}
+
+// Content builder, split out from openPip so it can be exercised against any
+// document: the self-test renders it into a detached node, since a real
+// picture-in-picture window needs a user gesture and an OS window.
+function pipBuild(doc, win, root){
+  const st=doc.createElement('style'); st.textContent=PIP_CSS;
+  if(doc.head){
+    const link=doc.createElement('link');
+    link.rel='stylesheet'; link.href=location.origin+'/app/fonts/ui.css';
+    doc.head.append(link,st);
+  }
+  const top=doc.createElement('div'); top.className='t';
+  const nm=doc.createElement('b'); const meta=doc.createElement('span');
+  top.append(nm,meta);
+  const stage=doc.createElement('div'); stage.className='a';
+  const ctl=doc.createElement('div'); ctl.className='c';
+  const mk=(icon,fn,title,cls)=>{
+    const b=doc.createElement('button');
+    b.dataset.act=title; b.title=title;
+    if(cls) b.className=cls;
+    b.appendChild(pipIcon(doc,icon,'mir'));
+    b.onclick=fn; return b;
+  };
+  const bPlay=doc.createElement('button');
+  bPlay.className='big'; bPlay.title='تشغيل/إيقاف'; bPlay.dataset.act='play';
+  bPlay.onclick=toggle;
+  // Same order as the main player: in RTL the first child sits rightmost, so
+  // prev goes first (right, pointing right) and next after play (left,
+  // pointing left). Appending next first put them the wrong way round.
+  ctl.append(
+    mk('skip_previous',()=>jump(-1),'prev'),
+    bPlay,
+    mk('skip_next',()=>jump(1),'next'),
+    mk('replay',()=>{ if(S.idx>=0){ stopClock(); $('#audio').pause(); startAt(S.idx);} },'replay'));
+  root.append(top,stage,ctl);
+  return {nm,meta,stage,bPlay,doc,win};
+}
+
+async function openPip(){
+  if(!('documentPictureInPicture' in window)) return;
+  if(PIP && !PIP.closed){ PIP.close(); PIP=null; $('#pip').classList.remove('on'); return; }
+  PIP = await documentPictureInPicture.requestWindow({width:430, height:250});
+  const doc=PIP.document;
+  doc.documentElement.lang='ar'; doc.documentElement.dir='rtl';
+  PIP._els = pipBuild(doc, PIP, doc.body);
+  $('#pip').classList.add('on');
+  PIP.addEventListener('pagehide',()=>{ PIP=null; $('#pip').classList.remove('on'); });
+  syncPip();
+}
+
+function syncPip(els){
+  els = els || (PIP && !PIP.closed ? PIP._els : null);
+  if(!els) return;
+  const {nm,meta,stage,bPlay,doc,win}=els;
+  bPlay.textContent='';
+  bPlay.appendChild(pipIcon(doc, S.playing?'pause':'play_arrow'));
+  const a=S.ayah, sid=S.surah;
+  if(!sid||!a){ nm.textContent='تلاوة'; meta.textContent=''; stage.textContent=''; return; }
+  const d=Q.ayat[sid][a];
+  nm.textContent=Q.byId[sid].name;
+  meta.textContent=`آية ${a} · جزء ${d.j} · صفحة ${d.p}`;
+  if(stage.dataset.at===`${sid}:${a}`) return;
+  stage.dataset.at=`${sid}:${a}`;
+  stage.textContent='';
+  const line=doc.createElement('div'); line.className='r';
+  line.style.fontFamily=`'QPC${d.p}'`;
+  stage.appendChild(line);
+  // Same rule as the main panel: never show the glyphs in a substitute face.
+  // If the page font will not load here, fall back to the Uthmani text.
+  const FF = (win && win.FontFace) || window.FontFace;
+  new FF(`QPC${d.p}`, `url(${location.origin}/font/p${d.p}.woff2)`, {display:'block'})
+    .load().then(f=>{
+      doc.fonts.add(f);
+      if(stage.dataset.at!==`${sid}:${a}`) return;
+      const parts=d.g.split(' '), m2=parts.pop();
+      line.textContent=parts.join(' ')+' ';
+      const sp=doc.createElement('span'); sp.className='mk'; sp.textContent=m2;
+      line.appendChild(sp);
+    })
+    .catch(()=>{ line.className='u'; line.style.fontFamily=''; line.textContent=d.t; });
+}
+
+/* ---------- playback ---------- */
+function buildQueue(){
+  S.queue=[]; S.idx=-1; S.loaded=-1;
+  if(!S.surah) return;
+  for(let a=S.from;a<=S.to;a++){
+    if(!have(S.reciter,S.surah,a)) continue;
+    S.queue.push({a,
+      src:mediaURL(A.have[S.reciter][S.surah][a]),
+      dur: durOf(S.reciter,S.surah,a) || 4});
+  }
+}
+function setBar(f){ $('#bar').firstElementChild.style.width=Math.max(0,Math.min(1,f))*100+'%'; }
+
+/* Where the audio comes from.
+
+   Served from this machine the files are on disk, so a relative path is both
+   correct and the fastest thing to read. Deployed there are 72,000 mp3s and
+   23GB of them, which no static host will carry: nine of the twelve sets came
+   from everyayah.com and stream from there, and the three cut in this project
+   are served from our own bucket. The reciter record carries its own base. */
+function mediaURL(rel){
+  const enc = rel.split('/').map(encodeURIComponent).join('/');
+  if(LOCAL_HOSTS.includes(location.hostname)) return '/' + enc;
+  const r = A.reciters.find(x => x.id === S.reciter);
+  return (r && r.media ? r.media : '/') + enc;
+}
+
+function startAt(i){
+  if(!S.queue.length||i<0||i>=S.queue.length) return;
+  S.idx=i; const q=S.queue[i];
+  focus(q.a,true); updatePos();
+  if(S.silent){
+    // Reader mode: no audio, but each ayah is held for exactly as long as the
+    // shaikh spends on it, so a silent read keeps the recitation's pacing.
+    const ms=(q.dur*1000)/SPEEDS[S.speed], t0=performance.now();
+    S.tick=setInterval(()=>setBar((performance.now()-t0)/ms),60);
+    S.timer=setTimeout(()=>{ stopClock(); advance(); }, ms);
+    S.playing=true; paint();
+  }else{
+    const au=$('#audio'); au.src=q.src; au.playbackRate=SPEEDS[S.speed];
+    S.loaded=i;
+    au.play().then(()=>{S.playing=true;paint();}).catch(()=>{});
+  }
+}
+function stopClock(){ clearTimeout(S.timer); clearInterval(S.tick); S.timer=S.tick=null; }
+function advance(){
+  if(S.idx+1<S.queue.length) return startAt(S.idx+1);
+  if(S.loop) return startAt(0);
+  S.playing=false; setBar(0); paint(); updatePos();
+}
+function toggle(){
+  if(!S.queue.length) return;
+  if(S.playing){ stopClock(); $('#audio').pause(); S.playing=false; paint(); return; }
+  if(S.idx<0) return startAt(0);
+  // Resuming only works when the element already holds this ayah's clip;
+  // after a jump it holds nothing, or the previous ayah.
+  if(S.silent || S.loaded!==S.idx) return startAt(S.idx);
+  $('#audio').play().then(()=>{S.playing=true;paint();}).catch(()=>{});
+}
+function jump(d){
+  if(!S.queue.length) return;
+  const i=Math.max(0,Math.min(S.queue.length-1,(S.idx<0?0:S.idx)+d));
+  stopClock(); $('#audio').pause(); startAt(i);
+}
+function stop(){
+  stopClock(); const au=$('#audio'); au.pause(); au.removeAttribute('src');
+  S.playing=false; S.idx=-1; S.loaded=-1; setBar(0); paint();
+}
+function paint(){
+  const b=$('#play'); b.textContent='';
+  b.appendChild(ic(S.playing?'pause':'play_arrow'));
+  syncPip();
+}
+function updatePos(){
+  const on=S.queue.length>0;
+  ['prev','play','next'].forEach(id=>$('#'+id).disabled=!on);
+  if(!S.surah){ $('#pos').textContent='—'; return; }
+  const s=Q.byId[S.surah];
+  $('#pos').textContent = S.idx>=0
+    ? `${s.name} · آية ${S.queue[S.idx].a} (${S.idx+1}/${S.queue.length})`
+    : (on ? `${s.name} · ${S.queue.length} آية جاهزة` : `${s.name} · لا يوجد تلاوة`);
+}
+
+window.tilawat = { state:()=>S, queue:()=>S.queue, search:t=>matches(t,50),
+                   pipInto:(root)=>{ const e=pipBuild(document,window,root);
+                                     syncPip(e); return e; },
+                   open:(s,a)=>goto(s,a), glyphs:(s,a)=>Q.ayat[s][a].g,
+                   quranText:(s,a)=>Q.ayat[s][a].t,
+                   juzOf:(s,a)=>Q.ayat[s][a].j,
+                   juzSurahs:j=>Q.juz[j-1].surahs.map(x=>x[0]),
+                   reciterCount:()=>A.reciters.length,
+                   reciters:()=>A.reciters,
+                   surahs:()=>Q.surahs,
+                   firstSurahWithout:r=>(Q.surahs.find(x=>
+                     countHave(r,x.id,1,x.count)===0)||{}).id||0 };
+boot().catch(e=>{
+  $('#stage').innerHTML =
+    `<div class="err">تعذر تحميل البيانات: ${e.message}. شغّل: python3 app/build_data.py</div>`;
+});
+</script>
+</body>
+</html>

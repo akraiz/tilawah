@@ -1,0 +1,141 @@
+<!doctype html><meta charset="utf-8"><title>validate</title>
+<body style="font:12px ui-monospace,monospace;white-space:pre;background:#111;color:#ddd">
+<div id="o">running…</div><div id="frames" style="position:absolute;left:-9999px"></div>
+<script>
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const waitFor=async(fn,ms=9000)=>{const t0=Date.now();
+  while(Date.now()-t0<ms){try{if(fn())return true}catch(e){} await sleep(70)} return false};
+
+const DEVICES=[
+  {name:'phone ',w:390,h:844},
+  {name:'tablet',w:820,h:1180},
+  {name:'laptop',w:1440,h:900},
+  {name:'tv    ',w:1920,h:1080},
+];
+
+let issues=[], checks=0;
+function bad(dev,view,msg){ issues.push(`${dev} · ${view}: ${msg}`); }
+
+function audit(d,v,dev,view){
+  const W=d.documentElement.clientWidth, H=d.documentElement.clientHeight;
+  checks++;
+  // 1. nothing may force the page sideways
+  if(d.documentElement.scrollWidth > W+1)
+    bad(dev,view,`page scrolls sideways (${d.documentElement.scrollWidth} > ${W})`);
+  // 2. every control must be on screen, unless it lives in a scrolling rail
+  const scrollerOf=n=>n.closest('#ptools,.sbar .acts,.sheetscroll,#qaris,#railbody,.taf,#stage');
+  d.querySelectorAll('button,a[href],select,input').forEach(n=>{
+    const r=n.getBoundingClientRect();
+    if(r.width===0&&r.height===0) return;            // deliberately hidden
+    if(v.getComputedStyle(n).visibility==='hidden') return;
+    if(scrollerOf(n)) return;                         // reachable by scrolling
+    if(r.right<-1||r.left>W+1||r.bottom<-1||r.top>H+1)
+      bad(dev,view,`control off screen: ${n.id||n.className||n.tagName}`);
+  });
+  // 3. touch targets
+  if(dev.trim()==='phone'){
+    d.querySelectorAll('.player button,.top button').forEach(n=>{
+      const r=n.getBoundingClientRect();
+      if(r.width>0 && (r.width<36||r.height<36))
+        bad(dev,view,`tap target ${n.id||n.className} is ${r.width.toFixed(0)}x${r.height.toFixed(0)}`);
+    });
+  }
+  // 4. an ayah must never render in a substituted face
+  d.querySelectorAll('.rasm').forEach(n=>{
+    if(!n.dataset.done) return;
+    const fam=v.getComputedStyle(n).fontFamily;
+    if(n.classList.contains('unset')) return;         // declared fallback, fine
+    if(!/QPC\d+/.test(fam))
+      bad(dev,view,`ayah drawn in ${fam.slice(0,24)} instead of its page font`);
+  });
+  // 5. the focus marker must not be under the text
+  const on=d.querySelector('.ayah.on'), line=on&&on.querySelector('.rasm');
+  if(on&&line){
+    const g=on.getBoundingClientRect().right-line.getBoundingClientRect().right;
+    if(g<6) bad(dev,view,`ayah text only ${g.toFixed(0)}px from the focus marker`);
+  }
+  // 6. fixed chrome must not sit over visible ayah text
+  const stage=d.querySelector('#stage');
+  if(stage){
+    const s=stage.getBoundingClientRect();
+    ['.player','.top'].forEach(sel=>{
+      const c=d.querySelector(sel); if(!c) return;
+      const cs=v.getComputedStyle(c); if(cs.display==='none') return;
+      const cr=c.getBoundingClientRect();
+      d.querySelectorAll('.ayah').forEach(a=>{
+        const r=a.getBoundingClientRect();
+        const top=Math.max(r.top,s.top), bot=Math.min(r.bottom,s.bottom);
+        if(bot<=top) return;
+        if(bot>cr.top+1&&top<cr.bottom-1&&r.right>cr.left+1&&r.left<cr.right-1)
+          bad(dev,view,`${sel} covers a visible ayah`);
+      });
+    });
+  }
+}
+
+(async()=>{
+ const log=[];
+ for(const dev of DEVICES){
+  const f=document.createElement('iframe');
+  f.style.cssText=`width:${dev.w}px;height:${dev.h}px;border:0`;
+  f.src='index.html#s=18&f=1&t=20';
+  document.getElementById('frames').appendChild(f);
+  await new Promise(r=>f.onload=r);
+  const d=f.contentDocument, v=f.contentWindow;
+  const errs=[]; v.addEventListener('error',e=>errs.push(e.message));
+  await waitFor(()=>d.querySelector('.ayah .rasm[data-done]'),12000);
+  try{ v.localStorage.removeItem('tilawat.ui'); }catch(e){}
+  const st=d.createElement('style');
+  st.textContent='*{transition:none !important;animation:none !important}';
+  d.head.appendChild(st);
+  await sleep(500);
+
+  const isNarrow = dev.w<1200, isBig = dev.w>=1700;
+  const views=[];
+  views.push(['reading', async()=>{}]);
+  views.push(['home',    async()=>{ d.querySelector('#home').click();
+                                     await waitFor(()=>d.body.dataset.view==='home'); }]);
+  views.push(['search',  async()=>{ const q=d.querySelector('#q'); q.value='الرحمن';
+                                     q.dispatchEvent(new v.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+                                     await sleep(700); }]);
+  views.push(['read again', async()=>{ v.tilawat.open(18,1); await sleep(700); }]);
+  views.push(['surah drawer', async()=>{ const b=d.querySelector('#picksurah');
+                                     if(b){ b.click(); await sleep(450);} }]);
+  views.push(['close drawer', async()=>{ const x=d.querySelector('#sheet header button');
+                                     if(x){ x.click(); await sleep(450);} }]);
+  views.push(['sources',  async()=>{ const b=d.querySelector('#srcbtn');
+                                     if(b && v.getComputedStyle(b).display!=='none'){
+                                       b.click(); await sleep(450);} }]);
+  views.push(['close sources', async()=>{ const x=d.querySelector('#sheet header button');
+                                     if(x){ x.click(); await sleep(450);} }]);
+  if(isNarrow){
+    views.push(['index panel', async()=>{ d.querySelector('#burger').click(); await sleep(450); }]);
+    views.push(['tafsir panel', async()=>{ d.querySelector('#gotaf').click(); await sleep(450); }]);
+    views.push(['reciters panel', async()=>{ d.querySelector('#pqari').click(); await sleep(450); }]);
+    views.push(['close panel', async()=>{ const x=d.querySelector('#sheet header button');
+                                     if(x){ x.click(); await sleep(450);} }]);
+    views.push(['driving', async()=>{ d.querySelector('#drive').click(); await sleep(600); }]);
+    views.push(['leave driving', async()=>{ d.querySelector('.driveout').click(); await sleep(500); }]);
+  } else {
+    views.push(['television', async()=>{ d.querySelector('#tvmode').click(); await sleep(800); }]);
+    views.push(['tv long ayah', async()=>{ v.tilawat.open(2,282);
+                                     await waitFor(()=>{const n=d.querySelector('.ayah.on');
+                                       return n&&+n.dataset.ayah===282&&n.querySelector('.rasm').dataset.done;},12000);
+                                     await sleep(600); }]);
+    views.push(['leave television', async()=>{ d.querySelector('#tvmode').click(); await sleep(600); }]);
+  }
+
+  for(const [name,go] of views){
+    try{ await go(); }catch(e){ bad(dev.name,name,'threw: '+e.message); continue; }
+    audit(d,v,dev.name,name);
+  }
+  if(errs.length) bad(dev.name,'(runtime)',errs.slice(0,3).join(' | '));
+  log.push(`${dev.name} ${dev.w}x${dev.h}: ${views.length} views audited`);
+  f.remove();
+ }
+ const head=`${checks} view/device combinations audited\n`+log.join('\n');
+ document.getElementById('o').textContent =
+   head + `\n\nISSUES: ${issues.length}\n` + (issues.map(x=>'  '+x).join('\n')||'  none');
+ document.title = issues.length ? `ISSUES ${issues.length}` : `CLEAN ${checks}`;
+})();
+</script>

@@ -1,0 +1,1447 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tilawat self-test</title>
+<style>
+ body{font:13px ui-monospace,Menlo,monospace;background:#111;color:#ddd;padding:16px}
+ .ok{color:#7ddc7d} .bad{color:#ff7b72} h1{font-size:15px;margin-bottom:10px}
+ #sum{margin:12px 0;padding:8px;background:#1b1b1b;border-radius:6px}
+ iframe{width:1280px;height:720px;border:1px solid #333;background:#fff;
+         position:sticky;top:0;display:block}
+ h1{margin-top:14px}
+</style>
+</head>
+<body>
+<!-- The app frame comes first and stays pinned. The log grows with every
+     assertion, and when it sat above the frame it pushed the app out of the
+     viewport: the lazy font observer then saw nothing intersecting and rows
+     that render perfectly in real use failed the run. -->
+<iframe id="f" src="index.html"></iframe>
+<h1>Tilawat self-test</h1>
+<div id="sum">running…</div>
+<pre id="log"></pre>
+
+<script>
+const log=document.getElementById('log');
+let pass=0, fail=0;
+function t(name, cond, extra){
+  const good=!!cond; good?pass++:fail++;
+  log.innerHTML += `<span class="${good?'ok':'bad'}">${good?'PASS':'FAIL'}</span>  ${name}`
+                 + (extra?`   ${extra}`:'') + '\n';
+}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+// quran.com page fonts reuse the Arabic Presentation Forms block as private
+// per-page codepoints, so the same U+FC41 is a different word on another page.
+const isGlyph = s => [...s].some(c=>{
+  const n=c.codePointAt(0);
+  return (n>=0xFB50&&n<=0xFDFF)||(n>=0xFE70&&n<=0xFEFF)||(n>=0xE000&&n<=0xF8FF);
+});
+const isArabic = s => /[ؠ-ي]/.test(s);
+
+let f, w, d;
+async function nav(hash, wantRender){
+  const before = wantRender ? +d.body.dataset.render : -1;
+  w.location.hash = hash;
+  for(let i=0;i<200;i++){
+    if(d.body.dataset.render && +d.body.dataset.render > before) return true;
+    await sleep(50);
+  }
+  return false;
+}
+async function waitFor(fn, ms=12000){
+  const t0=Date.now();
+  while(Date.now()-t0<ms){ try{ if(fn()) return true; }catch(e){} await sleep(60); }
+  return false;
+}
+
+async function run(){
+  f=document.getElementById('f');
+  await new Promise(r=>f.addEventListener('load',r,{once:true}));
+  w=f.contentWindow; d=f.contentDocument;
+  t('app booted', await waitFor(()=>d.body.dataset.render));
+
+  // ---------- home ----------
+  t('home view is default', d.body.dataset.view==='home', d.body.dataset.view);
+  const heads=d.querySelectorAll('.jhead');
+  t('30 juz sections on the home grid', heads.length===30, `got ${heads.length}`);
+  const cards=d.querySelectorAll('.card[data-surah]');
+  const uniq=new Set([...cards].map(c=>c.dataset.surah));
+  t('all 114 surahs reachable from home', uniq.size===114, `${uniq.size} distinct, ${cards.length} cards`);
+  t('famous passages listed', d.querySelectorAll('#railbody .pass').length>0,
+    `${d.querySelectorAll('#railbody .pass').length} passages`);
+
+  // ---------- rail chips ----------
+  const chips=[...d.querySelectorAll('.chip')].map(c=>c.dataset.chip);
+  t('four rail chips', chips.length===4, chips.join(','));
+  t('chips are مواضع / الأجزاء / الدعاء / السجدات',
+    chips.join(',')==='passages,juz,duas,sajdat', chips.join(','));
+  t('passages chip active by default', d.querySelector('.chip.on').dataset.chip==='passages');
+
+  d.querySelector('.chip[data-chip="duas"]').click();
+  await waitFor(()=>d.querySelector('.chip.on').dataset.chip==='duas');
+  const duas=[...d.querySelectorAll('#railbody .pass')].map(b=>b.dataset.pass);
+  const duaTotal=duas.length;          // read from the data, never hard-coded
+  t('dua list renders', duaTotal>50, `${duaTotal} ayat`);
+  ['1:6','3:173','9:129','21:87','113:1','114:1'].forEach(r=>
+    t(`dua list contains ${r}`, duas.includes(r)));
+  t('Ayat al-Kursi is NOT in the dua list (it is not a supplication)',
+    !duas.includes('2:255'));
+  ['2:201','2:286','3:8','25:74','20:114','66:11'].forEach(r=>
+    t(`dua list contains ${r}`, duas.includes(r)));
+
+  // dua entries are set in real mushaf rasm, never in a system Arabic face
+  const dline=d.querySelector('#railbody .pass .rasm');
+  t('dua entries carry a rasm line', !!dline, dline?dline.dataset.p:'none');
+  // A zero-area box never reports an intersection, so an unpainted row must
+  // still reserve height or the lazy observer never fires and it stays blank.
+  t('unpainted dua rows reserve height',
+    dline.getBoundingClientRect().height > 10,
+    Math.round(dline.getBoundingClientRect().height)+'px');
+  t('dua rasm waits for its page font',
+    await waitFor(()=>d.querySelector('#railbody .pass .rasm').dataset.done==='1', 20000));
+  const dtxt=d.querySelector('#railbody .pass .rasm').textContent;
+  t('dua rasm is page-font glyphs', isGlyph(dtxt),
+    'U+'+(dtxt.codePointAt(0)||0).toString(16).toUpperCase());
+  t('dua rasm is not plain Arabic', !isArabic(dtxt));
+  // the glyph string must be the whole ayah, never a sliced snippet
+  const dref=d.querySelector('#railbody .pass').dataset.pass.split(':');
+  const full=w.tilawat.glyphs(+dref[0], +dref[1]);
+  // 118 duas span most of the mushaf; painting them all would pull ~80 page
+  // fonts, about 12MB. Only the rows near the viewport may paint.
+  const dAll=[...d.querySelectorAll('#railbody .pass .rasm')];
+  const dPainted=dAll.filter(x=>x.dataset.done).length;
+  t('dua rows load their fonts lazily',
+    dPainted>0 && dPainted < dAll.length/3,
+    `${dPainted}/${dAll.length} painted`);
+  t('dua rasm is the complete ayah glyph string (not sliced)',
+    dtxt.replace(/\s+/g,' ').trim()===full.replace(/\s+/g,' ').trim(),
+    `${dtxt.split(' ').length} vs ${full.split(' ').length} glyphs`);
+
+  // the juz picker lives in the list header, so a juz can be swapped from here
+  const pick=d.querySelector('#juzpick');
+  t('juz picker present in the dua header', !!pick,
+    pick?`${pick.options.length} options`:'none');
+  t('picker only offers juz that have entries',
+    [...pick.options].slice(1).every(o=>/\(\d+\)$/.test(o.textContent)),
+    [...pick.options].slice(1,4).map(o=>o.textContent).join(' | '));
+  const pr=pick.getBoundingClientRect();
+  t('juz picker is clickable on its chevron',
+    d.elementFromPoint(pr.left+9, pr.top+pr.height/2)===pick);
+  t('juz picker has a min-width', parseFloat(w.getComputedStyle(pick).minWidth)>0,
+    w.getComputedStyle(pick).minWidth);
+  const jw1=pick.getBoundingClientRect().width;
+  const target=[...pick.options].find(o=>o.value==='2');
+  pick.value='2'; pick.dispatchEvent(new w.Event('change'));
+  await waitFor(()=>d.querySelector('#juzpick').value==='2');
+  const j2=[...d.querySelectorAll('#railbody .pass')].map(b=>b.dataset.pass);
+  t('picking juz 2 narrows the dua list', j2.length>0 && j2.length<duaTotal,
+    `${j2.length} of ${duaTotal}${target?' , label '+target.textContent:''}`);
+  t('every dua shown really is in juz 2',
+    j2.every(r=>{const[ss,aa]=r.split(':');return w.tilawat.juzOf(+ss,+aa)===2;}),
+    j2.join(' '));
+  const back=d.querySelector('#juzpick'); back.value=''; back.dispatchEvent(new w.Event('change'));
+  await waitFor(()=>d.querySelectorAll('#railbody .pass').length===duaTotal);
+  t('clearing the picker restores all duas',
+    d.querySelectorAll('#railbody .pass').length===duaTotal, `${duaTotal} duas`);
+  t('juz picker width stable across label changes',
+    Math.abs(d.querySelector('#juzpick').getBoundingClientRect().width-jw1)<0.6,
+    `${jw1.toFixed(1)}px`);
+
+  d.querySelector('.chip[data-chip="juz"]').click();
+  await waitFor(()=>d.querySelectorAll('#railbody .jz').length===30);
+  t('juz chip lists 30 juz', d.querySelectorAll('#railbody .jz').length===30);
+  d.querySelector('.chip[data-chip="passages"]').click();
+  await waitFor(()=>d.querySelector('.chip.on').dataset.chip==='passages');
+
+  // ---------- passages narrow to a juz ----------
+  const all=d.querySelectorAll('#railbody .pass').length;
+  d.querySelector('.chip[data-chip="juz"]').click();
+  await waitFor(()=>d.querySelector('#railbody .jz'));
+  d.querySelector('.jz[data-juz="3"]').click();
+  await waitFor(()=>d.body.dataset.view==='home');
+  d.querySelector('.chip[data-chip="passages"]').click();
+  await waitFor(()=>d.querySelector('#railbody .rhead'));
+  const three=[...d.querySelectorAll('#railbody .pass')].map(b=>b.dataset.pass);
+  t('picking a juz narrows the passage list', three.length>0 && three.length<all,
+    `${three.length} of ${all}`);
+  t('juz 3 passages really are in juz 3', three.includes('2:255'), three.join(' '));
+
+  // ---------- reading ----------
+  t('opened Al-Kahf', await nav('s=18&f=1&t=110', true));
+  t('110 ayat rendered', d.querySelectorAll('.ayah').length===110,
+    `${d.querySelectorAll('.ayah').length}`);
+  t('read view active', d.body.dataset.view==='read', d.body.dataset.view);
+
+  // glyph gate: nothing is painted in a substitute face
+  const first=d.querySelector('.rasm');
+  t('ayah 1 glyphs painted once its font arrived',
+    await waitFor(()=>first.dataset.done==='1'));
+  t('painted text is page-font glyphs', isGlyph(first.textContent),
+    'U+'+(first.textContent.codePointAt(0)||0).toString(16).toUpperCase());
+  t('painted text is not plain Arabic', !isArabic(first.textContent));
+  const far=[...d.querySelectorAll('.rasm')].slice(-1)[0];
+  t('offscreen ayah not painted yet (lazy fonts)', !far.dataset.done,
+    'last ayah done=' + far.dataset.done);
+
+  // per-ayah actions stay out of the way until hover
+  const mini=d.querySelector('.ayah .arow .mini');
+  // Visibility is set on the row, so check the effect, not the button's own
+  // computed opacity: the button inherits invisibility from its parent.
+  const miniBox=mini.getBoundingClientRect();
+  const onTop=d.elementFromPoint(miniBox.left+miniBox.width/2,
+                                 miniBox.top+miniBox.height/2);
+  t('ayah action buttons are not visible by default',
+    mini.getClientRects().length>0 && miniBox.width>0 &&
+    w.getComputedStyle(mini.parentElement).opacity==='0',
+    `row opacity ${w.getComputedStyle(mini.parentElement).opacity}`);
+  t('hidden action buttons are not clickable',
+    !onTop || !onTop.closest('.mini'), onTop ? onTop.className : 'nothing');
+  const kcs=w.getComputedStyle(d.querySelector('.ayah .arow'));
+  t('the ayah reference line is hidden until hover too', kcs.opacity==='0',
+    `opacity ${kcs.opacity}`);
+  t('nothing but the ayah shows by default',
+    kcs.pointerEvents==='none', kcs.pointerEvents);
+
+  // ---------- typography ----------
+  await w.document.fonts.ready;
+  const fams=new Set([...w.document.fonts].map(f=>f.family));
+  t('Alan Sans is loaded and self-hosted', fams.has('Alan Sans'),
+    [...fams].join(', '));
+  t('Estedad is loaded and self-hosted', fams.has('Estedad'));
+  t('interface is set in Alan Sans',
+    w.getComputedStyle(d.body).fontFamily.startsWith('"Alan Sans"')
+    || w.getComputedStyle(d.body).fontFamily.startsWith('Alan Sans'),
+    w.getComputedStyle(d.body).fontFamily.slice(0,40));
+  const uthEl=d.querySelector('.ayah .uth');
+  t('Uthmani line is set in Estedad',
+    /Estedad/.test(w.getComputedStyle(uthEl).fontFamily),
+    w.getComputedStyle(uthEl).fontFamily.slice(0,40));
+  // the marks Alan Sans lacks must actually render in the font we chose
+  const MARKS='ۖۗۚۛۜ۟ۥۦ';
+  t('Estedad can render the Quranic marks',
+    w.document.fonts.check('14px Estedad', MARKS), MARKS);
+  t('Alan Sans does cover the interface labels',
+    w.document.fonts.check('14px "Alan Sans"', 'الفاتحة مواضع مشهورة الأجزاء'));
+  // The real guarantee: no element that actually contains a Quranic mark may
+  // be left on the interface font. document.fonts.check() is no use here, it
+  // answers "is a font available for this", not "does this font cover it".
+  const QMARK=/[\u06D6-\u06ED\u0617-\u061A\u0656-\u065F]/;
+  const offenders=[];
+  const NOTRENDERED=new Set(['SCRIPT','STYLE','TEMPLATE','NOSCRIPT','TITLE']);
+  d.querySelectorAll('*').forEach(n=>{
+    // Script and style text is not drawn, and the source carries Arabic
+    // string literals with marks in them, so walking it reports the app's own
+    // source as an offender.
+    if(NOTRENDERED.has(n.tagName)) return;
+    const own=[...n.childNodes].filter(x=>x.nodeType===3).map(x=>x.nodeValue).join('');
+    if(!QMARK.test(own)) return;
+    const ff=w.getComputedStyle(n).fontFamily;
+    if(!/Estedad|QPC\d+/.test(ff)) offenders.push(
+      `${n.tagName}${n.id?'#'+n.id:''}${typeof n.className==='string'&&n.className?'.'+n.className.split(' ')[0]:''}`
+      + ' :: ' + ff.slice(0,22) + ' :: ' + JSON.stringify(own.trim().slice(0,22)));
+  });
+  t('every element holding Quranic marks uses Estedad (or a page font)',
+    offenders.length===0, offenders.slice(0,3).join(' | ') || 'none');
+
+  // copy carries Uthmani, never glyphs
+  const uth=d.querySelector('.ayah .uth').textContent;
+  t('copy text is real Arabic Unicode', isArabic(uth), JSON.stringify(uth.slice(0,26)));
+  t('copy text is not glyphs', !isGlyph(uth));
+
+  // ---------- the surah bar ----------
+  const bar=d.querySelector('.sbar');
+  t('bar shows the Arabic surah name', /الكهف/.test(bar.textContent));
+  t('bar shows no Latin surah name', !/Al-Kahf|Kahf/i.test(bar.textContent),
+    bar.textContent.replace(/\s+/g,' ').trim().slice(0,70));
+  t('bar keeps juz and page', /جزء/.test(bar.textContent) && /صفحة/.test(bar.textContent));
+  const fs=d.querySelector('#fromsel'), ts=d.querySelector('#tosel');
+  // the range controls must read as text, not as boxed form widgets
+  const cs2=w.getComputedStyle(fs);
+  t('ayah pickers have no border', cs2.borderTopWidth==='0px', cs2.borderTopWidth);
+  t('ayah pickers have no fill',
+    ['rgba(0, 0, 0, 0)','transparent'].includes(cs2.backgroundColor), cs2.backgroundColor);
+  t('ayah pickers drop the native arrow for the Material one',
+    cs2.appearance==='none' || cs2.webkitAppearance==='none',
+    cs2.appearance);
+  // Clickability, the whole control including the chevron. The chevron used
+  // to be a sibling SVG with pointer-events:none, so clicking it did nothing.
+  const hitTest=(elem)=>{
+    const r=elem.getBoundingClientRect();
+    const mid=d.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+    // RTL: the chevron sits at the left edge
+    const chev=d.elementFromPoint(r.left+9, r.top+r.height/2);
+    return {mid:mid===elem, chev:chev===elem};
+  };
+  const hf=hitTest(fs);
+  t('ayah picker is clickable in its middle', hf.mid);
+  t('ayah picker is clickable on its chevron', hf.chev, JSON.stringify(hf));
+  t('picker is enabled and hit-testable',
+    !fs.disabled && w.getComputedStyle(fs).pointerEvents!=='none');
+  t('both pickers draw the same Material chevron',
+    w.getComputedStyle(fs).backgroundImage.startsWith('url(')
+    && w.getComputedStyle(fs).backgroundImage.includes('svg'),
+    w.getComputedStyle(fs).backgroundImage.slice(0,42));
+
+  // min-width: the control must not resize as the number grows
+  const wBefore=fs.getBoundingClientRect().width;
+  const keep=fs.value; fs.value='110';
+  const wAfter=fs.getBoundingClientRect().width;
+  fs.value=keep;
+  t('picker width is stable from 1 to 110', Math.abs(wAfter-wBefore)<0.6,
+    `${wBefore.toFixed(1)}px -> ${wAfter.toFixed(1)}px`);
+  t('picker has a min-width', parseFloat(w.getComputedStyle(fs).minWidth)>0,
+    w.getComputedStyle(fs).minWidth);
+  const pcs=w.getComputedStyle(d.querySelector('#picksurah'));
+  t('surah picker has no border', pcs.borderTopWidth==='0px', pcs.borderTopWidth);
+  t('from/to ayah pickers present', !!fs && !!ts,
+    fs?`${fs.options.length} options each`:'none');
+  t('pickers reflect the current range', fs.value==='1' && ts.value==='110',
+    `${fs.value}-${ts.value}`);
+
+  // range: from-ayah picker
+  let r0=+d.body.dataset.render;
+  fs.value='50'; fs.dispatchEvent(new w.Event('change'));
+  await waitFor(()=>+d.body.dataset.render>r0);
+  t('changing "من آية" re-renders the range',
+    w.tilawat.state().from===50 && w.tilawat.state().to===110,
+    `${w.tilawat.state().from}-${w.tilawat.state().to}`);
+  t('range honoured in the panel', d.querySelectorAll('.ayah').length===61,
+    `${d.querySelectorAll('.ayah').length} ayat`);
+
+  // secondary action: till end
+  r0=+d.body.dataset.render;
+  d.querySelector('#tosel').value='60';
+  d.querySelector('#tosel').dispatchEvent(new w.Event('change'));
+  await waitFor(()=>+d.body.dataset.render>r0);
+  r0=+d.body.dataset.render;
+  d.querySelector('#tillend').click();
+  await waitFor(()=>+d.body.dataset.render>r0);
+  t('"إلى آخر السورة" extends the end, keeping the start',
+    w.tilawat.state().from===50 && w.tilawat.state().to===110,
+    `${w.tilawat.state().from}-${w.tilawat.state().to}`);
+  // secondary action: from the start
+  r0=+d.body.dataset.render;
+  d.querySelector('#fullsurah').click();
+  await waitFor(()=>+d.body.dataset.render>r0);
+  t('"من أول السورة" resets the start, keeping the end',
+    w.tilawat.state().from===1 && w.tilawat.state().to===110,
+    `${w.tilawat.state().from}-${w.tilawat.state().to}`);
+
+  // Which way the two arrows actually point on screen. The page is RTL, so
+  // the surah begins on the right and ends on the left: "from the start"
+  // points right, "to the end" points left. Both icons carry .mir, which
+  // flips whatever the icon name draws, so the name alone reads backwards
+  // and these shipped reversed once.
+  {
+    const faces={arrow_back:-1, arrow_forward:+1};   // native direction
+    const dir=sel=>{
+      const g=d.querySelector(sel+' svg');
+      return faces[g.dataset.icon] * (g.classList.contains('mir')?-1:1);
+    };
+    t('"من أول السورة" arrow points right, toward the start of the surah',
+      dir('#fullsurah')===+1, dir('#fullsurah')>0?'right':'left');
+    t('"إلى آخر السورة" arrow points left, toward the end of the surah',
+      dir('#tillend')===-1, dir('#tillend')>0?'right':'left');
+  }
+
+  // ---------- a big screen starts in the big layout ----------
+  {
+    // A fresh frame, because the mode is decided once at boot.
+    const probe=d.createElement('iframe');
+    probe.style.cssText='width:1800px;height:900px;border:0;position:absolute;left:-4000px';
+    document.body.appendChild(probe);
+    probe.src='index.html';
+    await new Promise(r=>probe.onload=r);
+    const pw=probe.contentWindow, pd=probe.contentDocument;
+    try{ pw.localStorage.removeItem('tilawat.ui'); }catch(e){}
+    probe.contentWindow.location.reload();
+    await new Promise(r=>probe.onload=r);
+    await waitFor(()=>probe.contentDocument.querySelector('.player'), 8000);
+    await sleep(900);
+    t('a 1800px screen opens in television mode without being asked',
+      probe.contentDocument.body.dataset.ui==='tv',
+      probe.contentDocument.body.dataset.ui||'(none)');
+    // Turning it off has to stick, or the screen size overrules the person.
+    probe.contentDocument.querySelector('#tvmode').click();
+    await sleep(200);
+    t('turning it off is remembered', (()=>{
+      try{ return probe.contentWindow.localStorage.getItem('tilawat.ui')===''; }
+      catch(e){ return true; } })());
+    probe.contentWindow.location.reload();
+    await new Promise(r=>probe.onload=r);
+    await waitFor(()=>probe.contentDocument.querySelector('.player'), 8000);
+    await sleep(900);
+    t('and the big screen does not switch it back on',
+      probe.contentDocument.body.dataset.ui!=='tv',
+      probe.contentDocument.body.dataset.ui||'(none)');
+    try{ probe.contentWindow.localStorage.removeItem('tilawat.ui'); }catch(e){}
+    probe.remove();
+  }
+
+  // ---------- devices ----------
+  {
+    // The harness iframe is the viewport these rules see, so the widths are
+    // real rather than simulated.
+    // Measure the layout, not the animation getting there. A CSS transition
+    // only advances while the page renders, so headless can hold opacity at
+    // its start value forever and fail a mode that works.
+    const noAnimD=d.createElement('style');
+    noAnimD.textContent='*{transition:none !important;animation:none !important}';
+    d.head.appendChild(noAnimD);
+    const fr = d.defaultView.frameElement || w.frameElement;
+    const at = async px => { if(fr){ fr.style.width=px+'px'; }
+      await sleep(260); };
+    const wide = fr ? fr.style.width : null;
+
+    const css = (sel,prop) => { const e=d.querySelector(sel);
+      return e ? w.getComputedStyle(e)[prop] : 'missing'; };
+    const clipped = () => [...d.querySelectorAll('.player > *,.top > *')]
+      .filter(n=>{ const r=n.getBoundingClientRect();
+        return r.width>0 && (r.left<-1 || r.right>d.documentElement.clientWidth+1)
+               && n.id!=='ptools'; })
+      .map(n=>n.id||n.className);
+
+    await at(390);
+    t('phone: both rails step aside', css('#leftrail','display')==='none' &&
+      css('#rightrail','display')==='none');
+    t('phone: nothing in the chrome is pushed off-screen',
+      clipped().length===0, clipped().join(',') || 'clear');
+    t('phone: the tafsir button appears', css('#gotaf','display')!=='none');
+    // Trimmed from the row: القرّاء duplicates the face above it, the
+    // floating window is desktop-only, and الفهرس moved to the burger.
+    t('phone: no duplicate القرّاء button', !d.querySelector('#goqari'));
+    t('phone: the floating-window control is not offered',
+      css('#pip','display')==='none');
+    t('phone: الفهرس is gone from the player row', !d.querySelector('#goidx'));
+    t('phone: no television mode on a phone', css('#tvmode','display')==='none');
+    t('phone: driving mode is offered', css('#drive','display')!=='none');
+    // ...but the index itself must still be reachable, or dropping the
+    // button would delete three lists rather than tidy a row.
+    d.querySelector('#burger').click();
+    t('phone: the burger opens the index instead',
+      await waitFor(()=>d.querySelector('#sheet #leftrail'), 3000));
+    // Present in the DOM is not the same as on screen: the rail carried its
+    // own display:none and width:0 into the panel and opened blank with all
+    // of its content sitting there.
+    {
+      const lr=d.querySelector('#sheet #leftrail');
+      const cs=w.getComputedStyle(lr), r=lr.getBoundingClientRect();
+      t('phone: the index panel actually shows its content',
+        cs.display!=='none' && r.width>100 && r.height>50,
+        `${cs.display} ${r.width.toFixed(0)}x${r.height.toFixed(0)}`);
+      t('phone: its chips and rows are there',
+        lr.querySelectorAll('.chip').length>=4 &&
+        lr.querySelectorAll('.pass,.jz').length>0,
+        `${lr.querySelectorAll('.chip').length} chips, `
+        + `${lr.querySelectorAll('.pass,.jz').length} rows`);
+    }
+    d.querySelector('#sheet header button').click();
+    await waitFor(()=>!d.querySelector('#sheetclip'), 3000);
+    t('phone: the index goes back to its rail',
+      !!d.querySelector('#leftrail'));
+
+    // Every panel button is a toggle: the same button shuts what it opened,
+    // and a different one switches rather than just closing.
+    {
+      const open = async sel => { d.querySelector(sel).click();
+        return waitFor(()=>d.querySelector('#sheet'), 3000); };
+      const shut = () => waitFor(()=>!d.querySelector('#sheet'), 3000);
+
+      await open('#pqari');
+      t('phone: the reciter face opens the panel', !!d.querySelector('#sheet #qaris'));
+      d.querySelector('#pqari').click();
+      t('phone: tapping it again closes the panel', await shut());
+
+      await open('#gotaf');
+      t('phone: tafsir opens', !!d.querySelector('#sheet #tafsir'));
+      d.querySelector('#gotaf').click();
+      t('phone: tapping tafsir again closes it', await shut());
+
+      // Switching: reciters open, then tafsir, should land on tafsir.
+      await open('#pqari');
+      d.querySelector('#gotaf').click();
+      await waitFor(()=>d.querySelector('#sheet #tafsir'), 3000);
+      t('phone: a different button switches panels rather than closing',
+        !!d.querySelector('#sheet #tafsir') && !d.querySelector('#sheet #qaris'));
+      d.querySelector('#gotaf').click(); await shut();
+      t('phone: both rails are home after all that',
+        !!d.querySelector('#rightrail #tafsir') && !!d.querySelector('#qaris'));
+    }
+    t('phone: the lockup is finger-sized', (()=>{
+      const r=d.querySelector('#home').getBoundingClientRect();
+      return r.height>=44 && r.width>=44; })(),
+      (()=>{const r=d.querySelector('#home').getBoundingClientRect();
+        return `${r.width.toFixed(0)}x${r.height.toFixed(0)}`;})());
+    t('phone: the mark stays as the way home', css('.brandmark','display')!=='none');
+    t('phone: the name steps aside', css('.brand','display')==='none');
+    t('phone: transport is finger-sized', (()=>{
+      const b=d.querySelector('#play').getBoundingClientRect();
+      return b.width>=44 && b.height>=44; })(),
+      JSON.stringify(d.querySelector('#play').getBoundingClientRect().width));
+    t('phone: the tools row scrolls rather than clipping', (()=>{
+      const pt=d.querySelector('#ptools');
+      return w.getComputedStyle(pt).overflowX==='auto'; })());
+    t('phone: the reciter face is in the player', css('#pqari','display')!=='none');
+    t('phone: the juz and page line is not shown', css('.sbar .meta','display')==='none');
+    t('phone: the surah and the range still are', (()=>{
+      const sb=d.querySelector('.sbar');
+      return w.getComputedStyle(sb.querySelector('#picksurah')).display!=='none'
+          && w.getComputedStyle(sb.querySelector('#fromsel')).display!=='none'; })());
+    t('phone: the ayah text clears the focus marker', (()=>{
+      const a=d.querySelector('.ayah.on')||d.querySelector('.ayah');
+      const l=a.querySelector('.rasm');
+      return a.getBoundingClientRect().right - l.getBoundingClientRect().right >= 8;
+    })());
+
+    await at(820);
+    t('tablet: rails still aside, tools still reachable',
+      css('#leftrail','display')==='none' &&
+      w.getComputedStyle(d.querySelector('#ptools')).display==='flex');
+    t('tablet: nothing clipped', clipped().length===0, clipped().join(',') || 'clear');
+    // The player wraps to two rows here. If the shell reserves one row's
+    // worth, the bar sits on top of the last ayah.
+    t('tablet: the player does not cover an ayah', (()=>{
+      const c=d.querySelector('.player').getBoundingClientRect();
+      const s=d.querySelector('#stage').getBoundingClientRect();
+      return [...d.querySelectorAll('.ayah')].every(a=>{
+        const r=a.getBoundingClientRect();
+        const top=Math.max(r.top,s.top), bot=Math.min(r.bottom,s.bottom);
+        return bot<=top || bot<=c.top+1; }); })(),
+      `player top ${d.querySelector('.player').getBoundingClientRect().top.toFixed(0)}`
+      + ` stage bottom ${d.querySelector('#stage').getBoundingClientRect().bottom.toFixed(0)}`);
+
+    await at(1440);
+    t('laptop: the three columns come back',
+      css('#leftrail','display')!=='none' && css('#rightrail','display')!=='none');
+    t('laptop: the player is one row',
+      w.getComputedStyle(d.querySelector('#ptools')).display==='contents');
+    t('laptop: the reciter face steps aside, the rail has one',
+      css('#pqari','display')==='none');
+    t('laptop: no driving mode on a laptop', css('#drive','display')==='none');
+    t('laptop: the juz and page line comes back', css('.sbar .meta','display')!=='none');
+    t('laptop: television mode is offered', css('#tvmode','display')!=='none');
+
+    // The panels carry the rail's own nodes and must give them back.
+    await at(390);
+    const home = d.querySelector('#tafsir').parentNode;
+    d.querySelector('#gotaf').click();
+    await waitFor(()=>d.querySelector('#sheet #tafsir'), 3000);
+    t('phone: tafsir opens as a panel', !!d.querySelector('#sheet #tafsir'));
+    // It is opened from the player, so it must come up out of it. Checking
+    // the resting position proves direction: with the open class removed the
+    // sheet should be parked below the clip, not above it.
+    {
+      const sh=d.querySelector('#sheet'), clip=d.querySelector('#sheetclip');
+      t('phone: it is a bottom sheet', sh.classList.contains('up'), sh.className);
+      d.body.classList.remove('sheeton');
+      const parked=sh.getBoundingClientRect(), box=clip.getBoundingClientRect();
+      t('phone: it is parked below the panel, so it rises into view',
+        parked.top >= box.bottom - 1,
+        `parked top ${parked.top.toFixed(0)} vs clip bottom ${box.bottom.toFixed(0)}`);
+      d.body.classList.add('sheeton');
+    }
+    d.querySelector('#sheet header button').click();
+    await waitFor(()=>!d.querySelector('#sheetclip'), 3000);
+    t('phone: tafsir goes back to its rail, not lost',
+      d.querySelector('#tafsir') && d.querySelector('#tafsir').parentNode===home);
+
+    // Driving: one ayah lit, targets you can hit without looking.
+    d.querySelector('#drive').click(); await sleep(260);
+    {
+      // .ayah animates its opacity over .25s, so a fixed sleep reads the
+      // middle of the fade and calls a working mode broken.
+      const dim = () => { const o=d.querySelector('.ayah:not(.on)');
+        return o ? +w.getComputedStyle(o).opacity : 0; };
+      const ok = await waitFor(()=>dim() < 0.2, 3000);
+      const on=d.querySelector('.ayah.on');
+      t('driving: the focused ayah is the only one lit', ok,
+        `ui=${d.body.dataset.ui||'-'} dim=${dim().toFixed(2)} `
+        + `on=${on?w.getComputedStyle(on).opacity:'none'}`);
+    }
+    t('driving: the play button is big', (()=>{
+      const b=d.querySelector('#play').getBoundingClientRect();
+      return b.width>=70; })(), d.querySelector('#play').getBoundingClientRect().width.toFixed(0)+'px');
+    // The chrome goes, so the only way out must be the floating button.
+    const vis2 = sel => { const e=d.querySelector(sel);
+      return e && w.getComputedStyle(e).display!=='none'; };
+    t('driving: the top bar is gone', !vis2('.top'));
+    t('driving: the tools row is gone', !vis2('#ptools'));
+    t('driving: a floating exit is offered', vis2('.driveout'));
+    t('driving: the exit is big enough to hit', (()=>{
+      const r=d.querySelector('.driveout').getBoundingClientRect();
+      return r.height>=32 && r.width>=60; })(),
+      (()=>{const r=d.querySelector('.driveout').getBoundingClientRect();
+        return `${r.width.toFixed(0)}x${r.height.toFixed(0)}`;})());
+    // It belongs inside the surah bar, not hanging off its edge over the
+    // first line of the ayah.
+    t('driving: the exit sits inside the surah bar', (()=>{
+      const r=d.querySelector('.driveout').getBoundingClientRect();
+      const sb=d.querySelector('.sbar').getBoundingClientRect();
+      return r.top >= sb.top - 1 && r.bottom <= sb.bottom + 1; })(),
+      (()=>{const r=d.querySelector('.driveout').getBoundingClientRect();
+        const sb=d.querySelector('.sbar').getBoundingClientRect();
+        return `exit ${r.top.toFixed(0)}-${r.bottom.toFixed(0)} bar ${sb.top.toFixed(0)}-${sb.bottom.toFixed(0)}`;})());
+    // Paper around the controls is paper taken from the Quran.
+    t('driving: the player is not mostly empty space', (()=>{
+      const pl=d.querySelector('.player').getBoundingClientRect();
+      const big=d.querySelector('#play').getBoundingClientRect();
+      const bar=d.querySelector('.bar').getBoundingClientRect();
+      return pl.height - (big.height + bar.height) <= 40; })(),
+      (()=>{const pl=d.querySelector('.player').getBoundingClientRect();
+        const big=d.querySelector('#play').getBoundingClientRect();
+        const bar=d.querySelector('.bar').getBoundingClientRect();
+        return `${(pl.height-(big.height+bar.height)).toFixed(0)}px slack`;})());
+    t('driving: transport and the reciter face survive',
+      vis2('#play') && vis2('#prev') && vis2('#next') && vis2('#pqari'));
+    t('driving: the per-ayah actions are hidden', !vis2('.ayah .arow'));
+    // The ayah becomes the play target, because a small button is not a
+    // reasonable thing to aim at while moving.
+    {
+      const rows=[...d.querySelectorAll('.ayah')];
+      const target=rows.find(r=>+r.dataset.ayah===3) || rows[2] || rows[0];
+      const want=+target.dataset.ayah;
+      target.click();
+      const ok = await waitFor(()=>{
+        const st=w.tilawat.state(), q=w.tilawat.queue();
+        return st.idx>=0 && q[st.idx] && q[st.idx].a===want; }, 4000);
+      t('driving: tapping an ayah plays from there', ok,
+        `wanted ${want}, queue at ${(()=>{const st=w.tilawat.state(),q=w.tilawat.queue();
+          return st.idx>=0&&q[st.idx]?q[st.idx].a:'none';})()}`);
+      d.querySelector('#audio').pause(); w.tilawat.state().playing=false;
+    }
+    d.querySelector('.driveout').click(); await sleep(200);
+    t('driving: the floating exit leaves the mode', !d.body.dataset.ui,
+      d.body.dataset.ui||'off');
+    t('driving: the chrome comes back', vis2('.top'));
+    // A touch screen holds :hover after a tap, so a decorative hover
+    // background leaves the button looking still pressed once the mode is
+    // off. Hover styling must therefore be gated on a hovering pointer.
+    {
+      const sheets=[...d.styleSheets];
+      let gated=0, loose=[];
+      for(const sh of sheets){
+        let rules; try{ rules=sh.cssRules; }catch(e){ continue; }
+        const walk=(list,inHover)=>{
+          for(const r of list){
+            if(r.media && /hover/.test(r.conditionText||r.media.mediaText))
+              { walk(r.cssRules, /hover *: *hover/.test(r.conditionText||r.media.mediaText)); continue; }
+            if(r.media){ walk(r.cssRules, inHover); continue; }
+            if(r.selectorText && r.selectorText.includes(':hover')){
+              if(inHover) gated++; else loose.push(r.selectorText);
+            }
+          }
+        };
+        walk(rules,false);
+      }
+      t('hover styling is gated on a pointer that hovers',
+        loose.length===0 && gated>0, `${gated} gated, loose: ${loose.join(' | ')||'none'}`);
+      t('the ayah actions stay reachable from a keyboard', (()=>{
+        for(const sh of sheets){ let rules; try{rules=sh.cssRules}catch(e){continue}
+          for(const r of rules) if(r.selectorText &&
+            r.selectorText.includes(':focus-within') && r.selectorText.includes('.arow'))
+            return true; }
+        return false; })());
+      t('and from a tap, where there is no hover to reveal them', (()=>{
+        for(const sh of sheets){ let rules; try{rules=sh.cssRules}catch(e){continue}
+          for(const r of rules) if(r.media &&
+            /hover *: *none/.test(r.conditionText||r.media.mediaText))
+            for(const q of r.cssRules)
+              if(q.selectorText && q.selectorText.includes('.ayah.on .arow')) return true; }
+        return false; })());
+    }
+
+    // TV: the player leaves the bottom edge and becomes a corner card.
+    await at(1440);
+    d.querySelector('#tvmode').click(); await sleep(300);
+    const pl=d.querySelector('.player').getBoundingClientRect();
+    // The card must leave the screen to the ayah and sit in a corner. The
+    // test runs at 1440, below the 1700 where this mode comes on by itself,
+    // so it is the tightest case the design has to survive.
+    t('tv: the player is a floating card, not a full-width bar',
+      pl.width < d.documentElement.clientWidth * 0.62,
+      `${pl.width.toFixed(0)} of ${d.documentElement.clientWidth}`);
+    // The card floats, so nothing stops the column running underneath it
+    // unless a band is reserved. Covering the Quran with a transport is not
+    // a trade worth making.
+    await waitFor(()=>{
+      const pl2=d.querySelector('.player').getBoundingClientRect();
+      return d.querySelector('.shell').getBoundingClientRect().bottom <= pl2.top + 1;
+    }, 3000);
+    // Clamp to what the stage actually shows: an ayah scrolled past the
+    // bottom is clipped by the scroller, but its rect still reports the
+    // full geometry, so raw intersection counts invisible overlaps.
+    t('tv: the card never covers a visible ayah', (()=>{
+      const c=d.querySelector('.player').getBoundingClientRect();
+      const s=d.querySelector('#stage').getBoundingClientRect();
+      return [...d.querySelectorAll('.ayah')].every(a=>{
+        const r=a.getBoundingClientRect();
+        const top=Math.max(r.top,s.top), bot=Math.min(r.bottom,s.bottom);
+        if(bot<=top) return true;                 // scrolled out of sight
+        return bot<=c.top+1 || top>=c.bottom-1
+            || r.right<=c.left+1 || r.left>=c.right-1; }); })(),
+      (()=>{const c=d.querySelector('.player').getBoundingClientRect();
+        const s=d.querySelector('#stage').getBoundingClientRect();
+        return `${[...d.querySelectorAll('.ayah')].filter(a=>{const r=a.getBoundingClientRect();
+          const top=Math.max(r.top,s.top), bot=Math.min(r.bottom,s.bottom);
+          return bot>top && bot>c.top && top<c.bottom && r.right>c.left && r.left<c.right;
+        }).length} visible overlaps`;})());
+    t('tv: the reading column stops above the card', (()=>{
+      const sh=d.querySelector('.shell').getBoundingClientRect();
+      const c=d.querySelector('.player').getBoundingClientRect();
+      return sh.bottom <= c.top + 1; })(),
+      `shell ${d.querySelector('.shell').getBoundingClientRect().bottom.toFixed(0)}`
+      + ` vs card ${d.querySelector('.player').getBoundingClientRect().top.toFixed(0)}`);
+    t('tv: the card is anchored to a corner, clear of the other side',
+      pl.left < d.documentElement.clientWidth * 0.1 ||
+      pl.right > d.documentElement.clientWidth * 0.9,
+      `left ${pl.left.toFixed(0)} right ${pl.right.toFixed(0)}`);
+    t('tv: the ayah is set larger than on a laptop',
+      parseFloat(css('.ayah .rasm','fontSize')) >= 48,
+      css('.ayah .rasm','fontSize'));
+    // rem comes from the root, so the mode has to reach <html> or the whole
+    // device scale is left behind and a television is typeset like a laptop.
+    t('tv: the scale reaches the root element',
+      d.documentElement.dataset.ui==='tv', d.documentElement.dataset.ui||'(none)');
+    // Use the glass: a narrow measure wasted most of the screen and broke
+    // one ayah into ten lines that did not fit the height.
+    t('tv: the ayah uses the width of the screen', (()=>{
+      const line=d.querySelector('.ayah .rasm').getBoundingClientRect();
+      return line.width >= d.documentElement.clientWidth * 0.85; })(),
+      (()=>{const l=d.querySelector('.ayah .rasm').getBoundingClientRect();
+        return `${l.width.toFixed(0)} of ${d.documentElement.clientWidth}`;})());
+    // A row with no area never reports an intersection, so the lazy font
+    // loader never paints it. Reserved height is not decoration.
+    t('tv: unpainted rows still reserve height',
+      parseFloat(css('.ayah .rasm','minHeight')) > 0,
+      css('.ayah .rasm','minHeight'));
+    // The focus marker is a bar on the inline-start edge of the ayah. The
+    // text has to clear it, in every mode, or the first word sits on top of
+    // it. RTL, so inline-start is the right-hand side.
+    {
+      const gap = () => {
+        const a=d.querySelector('.ayah.on')||d.querySelector('.ayah');
+        const l=a.querySelector('.rasm');
+        return a.getBoundingClientRect().right - l.getBoundingClientRect().right;
+      };
+      t('tv: the ayah text clears the focus marker', gap() >= 8,
+        `${gap().toFixed(0)}px of clearance`);
+    }
+    t('tv: the top bar is gone', css('.top','display')==='none');
+    t('tv: the reciter face is on the card, to change shaikh',
+      css('#pqari','display')!=='none', css('#pqari','display'));
+    t('tv: it is big enough to aim at with a remote', (()=>{
+      const r=d.querySelector('#pqari').getBoundingClientRect();
+      return r.width>=44; })(),
+      d.querySelector('#pqari').getBoundingClientRect().width.toFixed(0)+'px');
+    t('tv: the tools row is otherwise cleared', css('#gotaf','display')==='none');
+    t('tv: there is a way back out', css('#tvmode','display')!=='none');
+    // No scrolling with a remote, so an ayah that runs off the bottom is an
+    // ayah nobody can read. The type shrinks until it fits.
+    {
+      const before={...w.tilawat.state()};
+      const stage=d.querySelector('#stage');
+      const fits = async (s,a) => {
+        w.tilawat.open(s,a);
+        await waitFor(()=>{ const n=d.querySelector('.ayah.on');
+          return n && +n.dataset.ayah===a && n.querySelector('.rasm').dataset.done; }, 9000);
+        await sleep(400);
+        const n=d.querySelector('.ayah.on'); if(!n) return null;
+        const bar=stage.querySelector('.sbar').getBoundingClientRect();
+        return { h:n.getBoundingClientRect().height,
+                 avail:stage.clientHeight - bar.height,
+                 px:parseFloat(w.getComputedStyle(n.querySelector('.rasm')).fontSize) };
+      };
+      const longest = await fits(2,282);
+      t('tv: even the longest ayah in the Quran fits on the screen',
+        longest && longest.h <= longest.avail,
+        longest ? `${longest.h.toFixed(0)} of ${longest.avail.toFixed(0)} at ${longest.px}px` : 'no focus');
+      const shortOne = await fits(2,1);
+      t('tv: a short ayah is not shrunk to match it',
+        shortOne && longest && shortOne.px > longest.px,
+        shortOne ? `${shortOne.px}px vs ${longest.px}px` : '-');
+      w.tilawat.open(before.surah||2, before.from||1);
+      await sleep(300);
+    }
+    t('tv: the ayah starts at the very top, nothing above it', (()=>{
+      const sh=d.querySelector('.shell').getBoundingClientRect();
+      return sh.top <= 1; })(),
+      d.querySelector('.shell').getBoundingClientRect().top.toFixed(0));
+    d.querySelector('#tvmode').click(); await sleep(200);
+    t('tv: the mode turns back off', !d.body.dataset.ui, d.body.dataset.ui||'off');
+
+    if(fr && wide!==null) fr.style.width=wide;
+    await sleep(300);
+    noAnimD.remove();
+  }
+
+  // ---------- the basmalah above a surah ----------
+  {
+    // Drive the real controls, and put the view back afterwards: a block
+    // that leaves the app on another surah fails its neighbours, not itself.
+    const was = {...w.tilawat.state()};
+    const openRange = async (s, f, to) => {
+      w.tilawat.open(s, 1);
+      await waitFor(()=>w.tilawat.state().surah===s && d.querySelector('#fromsel'), 6000);
+      if(f>1){
+        const fs=d.querySelector('#fromsel'); fs.value=String(f);
+        fs.dispatchEvent(new w.Event('change'));
+        await waitFor(()=>w.tilawat.state().from===f, 6000);
+      }
+      if(to){
+        const ts=d.querySelector('#tosel'); ts.value=String(to);
+        ts.dispatchEvent(new w.Event('change'));
+        await waitFor(()=>w.tilawat.state().to===to, 6000);
+      }
+    };
+
+    await openRange(2, 1);
+    t('البقرة opens with the basmalah', await waitFor(()=>d.querySelector('.bism'), 6000));
+    const b=d.querySelector('.bism .rasm');
+    t('it sits above the first ayah', (()=>{
+      const a=d.querySelector('.ayah');
+      return b && a && b.getBoundingClientRect().top < a.getBoundingClientRect().top;
+    })());
+    await waitFor(()=>b.dataset.done, 8000);
+    // Four words and no rosette: the ayah marker belongs to Al-Fatihah 1,
+    // not to a heading.
+    t('four words, no ayah marker',
+      b.textContent.trim().split(/\s+/).length===4 && !b.querySelector('.mk'),
+      JSON.stringify(b.textContent.trim()));
+    t('drawn in mushaf rasm, not typed text',
+      /QPC1\b/.test(w.getComputedStyle(b).fontFamily) || b.classList.contains('unset'),
+      w.getComputedStyle(b).fontFamily.slice(0,12));
+    t('its glyphs are the basmalah of 1:1, rosette dropped',
+      b.dataset.g === w.tilawat.glyphs(1,1).split(' ').slice(0,-1).join(' '));
+
+    await openRange(9, 1);
+    t('التوبة shows none, the one surah without it', !d.querySelector('.bism'));
+
+    await openRange(1, 1);
+    t('الفاتحة shows it once, as its own ayah 1', !d.querySelector('.bism'));
+
+    await openRange(2, 10, 20);
+    t('none when the range starts mid-surah', !d.querySelector('.bism'),
+      `from ${w.tilawat.state().from}`);
+
+    const flagged=w.tilawat.surahs().filter(s=>s.bismillah).map(s=>s.id);
+    t('112 surahs carry one, all but الفاتحة and التوبة',
+      flagged.length===112 && !flagged.includes(1) && !flagged.includes(9),
+      `${flagged.length} flagged`);
+
+    await openRange(was.surah, was.from, was.to);
+    t('the view is back where the suite left it',
+      w.tilawat.state().surah===was.surah && w.tilawat.state().from===was.from
+      && w.tilawat.state().to===was.to,
+      `${w.tilawat.state().surah}:${w.tilawat.state().from}-${w.tilawat.state().to}`);
+  }
+
+  // ---------- sources ----------
+  {
+    const bt=d.querySelector('#srcbtn');
+    t('a المصادر button exists and has artwork',
+      !!bt && bt.querySelector('svg').children.length>0,
+      bt && bt.querySelector('svg').dataset.icon);
+    // It must stay out of the way: the core is the ayah, not the colophon.
+    t('it is not in the player', !d.querySelector('.player').contains(bt));
+    // Measure the opened panel, not the animation opening it. A CSS
+    // transition only advances while the page is actually rendering, so in a
+    // headless run it can sit at its start value forever and fail a panel
+    // that opens perfectly in a real browser. Turn transitions off for this
+    // block and the geometry becomes exact.
+    const noAnim=d.createElement('style');
+    noAnim.textContent='*{transition:none !important;animation:none !important}';
+    d.head.appendChild(noAnim);
+    bt.click();
+    t('the panel opens', await waitFor(()=>d.querySelector('#sheet')));
+    // المصادر hangs off the top bar, so this one still drops from above.
+    {
+      const sh=d.querySelector('#sheet'), clip=d.querySelector('#sheetclip');
+      t('المصادر still comes from the top, where its button is',
+        !sh.classList.contains('up'));
+      d.body.classList.remove('sheeton');
+      const parked=sh.getBoundingClientRect(), box=clip.getBoundingClientRect();
+      t('it is parked above the panel',
+        parked.bottom <= box.top + 1,
+        `parked bottom ${parked.bottom.toFixed(0)} vs clip top ${box.top.toFixed(0)}`);
+      d.body.classList.add('sheeton');
+    }
+    // Existing in the DOM is not the same as being on screen. The first
+    // version of this panel was built correctly and parked off the top of
+    // the viewport, and a test that only looked for the node passed anyway.
+    // The slide takes .26s, so settle first: measuring mid-animation reads a
+    // partial transform and fails a panel that is opening perfectly well.
+    const settled = x => ['none','matrix(1, 0, 0, 1, 0, 0)'].includes(x);
+    const sheetEl = d.querySelector('#sheet');
+    const sb=sheetEl.getBoundingClientRect();
+    const vp=d.querySelector('#sheetclip').getBoundingClientRect();
+    t('the panel slides fully into view',
+      sb.height>100 && Math.abs(sb.top-vp.top)<=1,
+      `sheet top ${sb.top.toFixed(0)}, clip top ${vp.top.toFixed(0)}`
+      + ` | body="${d.body.className}"`);
+    t('its transform settles to none',
+      settled(w.getComputedStyle(sheetEl).transform),
+      w.getComputedStyle(sheetEl).transform);
+    const rows=[...d.querySelectorAll('.srcrow')];
+    t('every resource is listed', rows.length>=4, String(rows.length));
+    // A resources panel earns its place by being reachable, so most rows
+    // must actually go somewhere.
+    t('every row goes somewhere',
+      rows.every(r=>r.querySelector('a')),
+      `${rows.filter(r=>r.querySelector('a')).length}/${rows.length}`);
+    t('each has a heading and a body',
+      rows.every(r=>r.querySelector('b') && r.querySelector('p')));
+    const all=rows.map(r=>r.textContent).join(' ');
+    t('the rasm source is named', /مصحف المدينة/.test(all) && /حفص/.test(all));
+    // The three the reader was promised.
+    const want=['quran.com','way2quran.com/ar/reciters','midad.com'];
+    const hrefs2=[...d.querySelectorAll('.srcrow a')].map(a=>a.getAttribute('href'));
+    t('the full mushaf, the reciters index and the audio source are all linked',
+      want.every(u=>hrefs2.some(h=>h.includes(u))),
+      want.filter(u=>!hrefs2.some(h=>h.includes(u))).join(',') || 'all three');
+    t('no link is listed twice',
+      new Set(hrefs2).size===hrefs2.length, hrefs2.join(' '));
+    t('outbound links open safely',
+      [...d.querySelectorAll('.srcrow a')].every(a=>
+        a.target==='_blank' && /noreferrer/.test(a.rel)),
+      String(d.querySelectorAll('.srcrow a').length)+' links');
+    // Reciter pages are listed here and nowhere else, pulled from the
+    // registry: giving a reciter a url is all it should take.
+    const withUrl=w.tilawat.reciters().filter(r=>r.url);
+    t('reciters with a page are cited here', withUrl.length>0,
+      withUrl.map(r=>r.id).join(',') || 'none');
+    const hrefs=[...d.querySelectorAll('.srcrow a')].map(a=>a.getAttribute('href'));
+    t('every reciter page appears as a real link',
+      withUrl.every(r=>hrefs.includes(r.url)),
+      withUrl.filter(r=>!hrefs.includes(r.url)).map(r=>r.id).join(',') || 'all present');
+    t('each is labelled with the reciter, not a bare url',
+      withUrl.every(r=>[...d.querySelectorAll('.srcrow a')]
+        .some(a=>a.getAttribute('href')===r.url && a.textContent.includes(r.title))));
+    t('the link is not duplicated into the reciter rail',
+      d.querySelectorAll('#qaris a').length===0,
+      String(d.querySelectorAll('#qaris a').length));
+    // It must slide inside the ayah panel, not float over the whole app.
+    const clip=d.querySelector('#sheetclip').getBoundingClientRect();
+    const st=d.querySelector('#stage').getBoundingClientRect();
+    t('it is contained by the ayah panel',
+      clip.left>=st.left-1 && clip.right<=st.right+1,
+      `clip ${clip.left.toFixed(0)}-${clip.right.toFixed(0)} in ${st.left.toFixed(0)}-${st.right.toFixed(0)}`);
+    d.querySelector('#sheet header button').click();
+    t('it closes', await waitFor(()=>!d.querySelector('#sheetclip'), 3000));
+    noAnim.remove();
+  }
+
+  // ---------- places of prostration ----------
+  {
+    const chip=[...d.querySelectorAll('.chip')].find(c=>c.dataset.chip==='sajdat');
+    t('a سجدات التلاوة chip is offered', !!chip);
+    t('it counts the mushaf\'s fifteen', chip && chip.querySelector('.c').textContent==='15',
+      chip && chip.querySelector('.c').textContent);
+    chip.click();
+    await waitFor(()=>d.querySelectorAll('#railbody .pass').length>0);
+    // Whatever ran before may have left a juz selected, which narrows the
+    // list to that juz. Clear it through the control the user would use.
+    const jp=d.querySelector('#juzpick');
+    if(jp && jp.value){ jp.value=''; jp.dispatchEvent(new w.Event('change')); }
+    await waitFor(()=>d.querySelectorAll('#railbody .pass').length>1);
+    const rows=[...d.querySelectorAll('#railbody .pass')];
+    t('fifteen rows listed', rows.length===15, String(rows.length));
+    // Every one must really carry ۩ in the mushaf text: the list is derived
+    // from that character, so a row without it means the data drifted.
+    const refs=rows.map(r=>r.dataset.pass.split(':').map(Number));
+    const bad=refs.filter(([s,a])=>!w.tilawat.quranText(s,a).includes('۩'));
+    t('every listed ayah carries ۩ in the mushaf text', bad.length===0,
+      bad.map(x=>x.join(':')).join(' ') || '15/15');
+    t('they span the mushaf, first الأعراف and last العلق',
+      refs[0][0]===7 && refs[refs.length-1][0]===96,
+      `${refs[0].join(':')} … ${refs[refs.length-1].join(':')}`);
+    // Drawn as ayat, in their own page fonts, like the duas.
+    const line=rows[0].querySelector('.rasm');
+    t('listed in rasm, not transliterated text', !!line);
+    await waitFor(()=>line.dataset.done, 8000);
+    t('first one painted in its own page font',
+      /QPC\d+/.test(w.getComputedStyle(line).fontFamily),
+      w.getComputedStyle(line).fontFamily.slice(0,10));
+    d.querySelector('[data-chip="passages"]').click();
+  }
+
+  // ---------- the mark ----------
+  {
+    const link = sel => d.querySelector(sel);
+    t('a favicon is declared', !!link('link[rel="icon"][href*="favicon.ico"]'));
+    t('the ico claims all three sizes',
+      (link('link[rel="icon"][href*="favicon.ico"]').getAttribute('sizes')||'')
+        .split(/\s+/).length===3);
+    t('an SVG icon is offered too', !!link('link[rel="icon"][type="image/svg+xml"]'));
+    // An .ico carries one artwork per size and cannot follow the browser
+    // theme. On dark chrome the ink stroke measured 1.07:1 against the tab,
+    // which is not low contrast, it is invisible.
+    t('dark chrome gets its own ico',
+      !!link('link[rel="icon"][media*="dark"]'),
+      [...d.querySelectorAll('link[rel="icon"]')].map(l=>l.media||'-').join(' | '));
+    t('the light ico is scoped too',
+      !!link('link[rel="icon"][media*="light"]'));
+    t('the SVG icon adapts on its own rather than being themed by media',
+      !link('link[rel="icon"][type="image/svg+xml"]').media);
+    t('apple-touch is declared', !!link('link[rel="apple-touch-icon"]'));
+    t('a web manifest is linked', !!link('link[rel="manifest"]'));
+    // Declared is not the same as served: a 404 favicon is the usual way
+    // this breaks, and nothing on screen says so.
+    const urls = [...d.querySelectorAll(
+      'link[rel="icon"],link[rel="apple-touch-icon"],link[rel="manifest"]')]
+      .map(l=>l.getAttribute('href'));
+    const codes = await Promise.all(urls.map(u =>
+      fetch(u).then(r=>r.status).catch(()=>0)));
+    t('every declared icon actually serves',
+      codes.every(c=>c===200), urls.map((u,i)=>`${u}:${codes[i]}`).join(' '));
+    const man = await fetch(link('link[rel="manifest"]').getAttribute('href'))
+      .then(r=>r.json()).catch(()=>null);
+    t('the manifest parses and names the app', man && man.name==='تِلَاوَة',
+      man ? man.name : 'unparseable');
+    t('it offers a maskable icon',
+      man && man.icons.some(i=>/maskable/.test(i.purpose||'')));
+    const micons = await Promise.all((man?man.icons:[]).map(i =>
+      fetch(i.src).then(r=>r.status).catch(()=>0)));
+    t('every manifest icon serves', micons.length>0 && micons.every(c=>c===200),
+      micons.join(','));
+    // The mark in the bar must not elbow the search box or the ayah out.
+    const bm = d.querySelector('.brandmark');
+    t('the mark sits beside the name', !!bm);
+    // The lockup is the home control now, so the separate house icon is gone
+    // and the whole thing has to actually navigate.
+    t('there is no separate home icon', !d.querySelector('.top .icon#home'));
+    t('the mark and the name are inside one control',
+      bm.closest('#home') && d.querySelector('.brand').closest('#home')===
+      bm.closest('#home'));
+    // Navigate, then put the reading view back: the blocks after this one
+    // need #picksurah, which only exists while a surah is open.
+    t('clicking the lockup goes home', await (async()=>{
+      w.tilawat.open(18,1);
+      await waitFor(()=>d.body.dataset.view==='read', 5000);
+      d.querySelector('#home').click();
+      const ok = await waitFor(()=>d.body.dataset.view==='home', 5000);
+      w.tilawat.open(18,1);
+      await waitFor(()=>d.body.dataset.view==='read' &&
+                        d.querySelector('#picksurah'), 5000);
+      return ok;
+    })());
+    await waitFor(()=>bm.complete && bm.naturalWidth>0, 5000);
+    t('the mark image loads', bm.naturalWidth>0, `${bm.naturalWidth}x${bm.naturalHeight}`);
+    const bar = d.querySelector('.top').getBoundingClientRect();
+    const r = bm.getBoundingClientRect();
+    t('it fits inside the top bar',
+      r.height>0 && r.top>=bar.top-1 && r.bottom<=bar.bottom+1,
+      `mark ${r.height.toFixed(0)}px in a ${bar.height.toFixed(0)}px bar`);
+    t('the search box still has room',
+      d.querySelector('#q').getBoundingClientRect().width>120);
+  }
+
+  // ---------- the ayah beside the name ----------
+  {
+    const line=d.querySelector('#brandayah'), brand=d.querySelector('.brand');
+    // Compare on letters, not on vocalisation: the name is the same name
+    // whether or not it carries its harakat.
+    const bare = x => x.replace(/[\u064B-\u0652\u0670]/g,'').trim();
+    t('the name is تلاوة', bare(brand.textContent)==='تلاوة', brand.textContent);
+    t('the page title is the name, not the ayah',
+      d.title==='تلاوة' && !/[\uFB50-\uFDFF]/.test(d.title), d.title);
+    t('the ayah sits beside the name, outside it',
+      !!line && !brand.contains(line) &&
+      !/[\uFB50-\uFDFF]/.test(brand.textContent), brand.textContent);
+    t('a divider separates the two',
+      !!d.querySelector('.bsep') &&
+      d.querySelector('.bsep').compareDocumentPosition(line) &
+        w.Node.DOCUMENT_POSITION_FOLLOWING);
+    t('it is cited on hover', /البقرة/.test(line.title||''), line.title);
+    await waitFor(()=>line.dataset.done);
+    // A fragment of an ayah, so no rosette.
+    t('no ayah marker on a quoted fragment', !line.querySelector('.mk'));
+    t('three words drawn', line.textContent.trim().split(/\s+/).length===3,
+      line.textContent.trim());
+    // Glyphs only ever in their own page font, else the real Uthmani text.
+    const fam=w.getComputedStyle(line).fontFamily;
+    const painted=!line.classList.contains('unset');
+    t('set in page 19 font, or falls back to real text',
+      painted ? /QPC19/.test(fam) : line.textContent.includes('تلاوته'),
+      painted ? fam : line.textContent);
+    // It must not steal clicks or push the search box off the bar.
+    t('it is not interactive', line.tagName!=='BUTTON' && line.tagName!=='A');
+    const bar=d.querySelector('.top').getBoundingClientRect();
+    const box=line.getBoundingClientRect();
+    t('it fits inside the top bar',
+      box.height>0 && box.top>=bar.top-1 && box.bottom<=bar.bottom+1,
+      `bar ${bar.height.toFixed(0)}px, ayah ${box.height.toFixed(0)}px`);
+    // Cropping Quran is worse than it not fitting, and a clamped height does
+    // it silently: the box obeyed, the glyphs did not.
+    t('the ayah is not cropped', line.scrollHeight<=line.clientHeight+1,
+      `content ${line.scrollHeight}px in ${line.clientHeight}px`);
+    t('no letter-spacing on the Arabic name',
+      ['normal','0px'].includes(w.getComputedStyle(brand).letterSpacing),
+      w.getComputedStyle(brand).letterSpacing);
+    t('the search box is still on screen',
+      d.querySelector('#q').getBoundingClientRect().width>120);
+  }
+
+  // ---------- chooser drawer ----------
+  d.querySelector('#picksurah').click();
+  t('drawer opens', await waitFor(()=>d.querySelector('#sheet')));
+  const sh=d.querySelector('#sheet');
+  // It must live inside the ayah panel, not float over the whole app.
+  const clipBox=d.querySelector('#sheetclip').getBoundingClientRect();
+  const stageBox=d.querySelector('#stage').getBoundingClientRect();
+  const near=(a,b)=>Math.abs(a-b)<2;
+  t('drawer is confined to the ayah panel',
+    near(clipBox.left,stageBox.left) && near(clipBox.right,stageBox.right) &&
+    near(clipBox.top,stageBox.top) && near(clipBox.bottom,stageBox.bottom),
+    `clip ${Math.round(clipBox.left)},${Math.round(clipBox.top)}`
+    +`-${Math.round(clipBox.right)},${Math.round(clipBox.bottom)}`
+    +` vs stage ${Math.round(stageBox.left)},${Math.round(stageBox.top)}`
+    +`-${Math.round(stageBox.right)},${Math.round(stageBox.bottom)}`);
+  // the rails and transport stay reachable while it is open
+  const reachable=sel=>{
+    const r=d.querySelector(sel).getBoundingClientRect();
+    const hit=d.elementFromPoint(r.left+r.width/2, r.top+r.height/2);
+    return !!hit && !hit.closest('#sheetclip');
+  };
+  t('left rail still usable with the drawer open', reachable('#railbody .pass, #railbody .jz'));
+  t('reciter panel still usable with the drawer open', reachable('.qari'));
+  t('player still usable with the drawer open', reachable('#play'));
+  t('no full-screen scrim', !d.querySelector('.scrim'));
+  t('drawer slides rather than fading',
+    w.getComputedStyle(sh).transitionProperty.includes('transform'),
+    w.getComputedStyle(sh).transitionProperty);
+  t('drawer offers all 30 juz', sh.querySelectorAll('.jzchip').length===30);
+  const cells=[...sh.querySelectorAll('.scell[data-surah]')];
+  t('drawer lists all 114 surahs',
+    new Set(cells.map(c=>c.dataset.surah)).size===114, `${cells.length} cells`);
+  t('surahs are listed in mushaf order',
+    cells.map(c=>+c.dataset.surah).every((v,i)=>v===i+1),
+    cells.slice(0,5).map(c=>c.dataset.surah).join(','));
+  t('drawer shows Arabic numerals',
+    /^[٠-٩]+$/.test(cells[17].querySelector('.n').textContent.trim()),
+    cells[17].querySelector('.n').textContent.trim());
+  t('drawer shows no Latin names',
+    !/[A-Za-z]/.test(sh.querySelector('.stable').textContent),
+    (sh.querySelector('.stable').textContent.match(/[A-Za-z]+/)||[''])[0]);
+  t('drawer rows carry no icons',
+    sh.querySelectorAll('.stable svg').length===0,
+    sh.querySelectorAll('.stable svg').length+' svg');
+  t('drawer marks the current juz',
+    (sh.querySelector('.jzchip.on')||{}).dataset?.jz==='15',
+    (sh.querySelector('.jzchip.on')||{}).dataset?.jz);
+  t('drawer highlights the current surah',
+    (sh.querySelector('.scell.on')||{}).dataset?.surah==='18',
+    (sh.querySelector('.scell.on')||{}).dataset?.surah);
+  const sc=sh.querySelector('.sheetscroll');
+  const cur=sh.querySelector('.scell[data-surah="18"]');
+  const inView=()=>{const a=cur.getBoundingClientRect(),b=sc.getBoundingClientRect();
+    return a.top>=b.top-2 && a.bottom<=b.bottom+2;};
+  t('drawer scrolled the current surah into view', await waitFor(inView,4000),
+    `${Math.round(cur.getBoundingClientRect().top-sc.getBoundingClientRect().top)}px from top`);
+  // juz chips tint the surahs they cover
+  const tinted=()=>[...sh.querySelectorAll('.scell.injuz')].map(c=>+c.dataset.surah);
+  t('opening pre-tints the current juz',
+    tinted().length>0 && tinted().includes(18), tinted().join(','));
+  sh.querySelector('.jzchip[data-jz="1"]').click();
+  await waitFor(()=>tinted().join(',')==='1,2');
+  t('juz 1 tints exactly Al-Fatihah and Al-Baqarah',
+    tinted().join(',')==='1,2', tinted().join(','));
+  sh.querySelector('.jzchip[data-jz="30"]').click();
+  await waitFor(()=>tinted().includes(78));
+  const j30=new Set(tinted());
+  const want30=new Set(w.tilawat.juzSurahs(30));
+  t('juz 30 tints exactly its surahs',
+    j30.size===want30.size && [...want30].every(x=>j30.has(x)),
+    `${j30.size} tinted, ${want30.size} expected`);
+  t('tint marks a run of surahs, not one',
+    j30.size>5, j30.size+' surahs');
+  // the current surah must keep its own highlight
+  const curCell=sh.querySelector('.scell[data-surah="18"]');
+  t('current surah keeps its dark highlight over the tint',
+    curCell.classList.contains('on'));
+  t('tint colour differs from the current-surah colour',
+    w.getComputedStyle(sh.querySelector('.scell.injuz')).backgroundColor
+      !== w.getComputedStyle(curCell).backgroundColor);
+  // clicking the lit chip again clears it
+  sh.querySelector('.jzchip[data-jz="30"]').click();
+  await waitFor(()=>tinted().length===0);
+  t('clicking the lit juz again clears the tint', tinted().length===0);
+  t('and unlights the chip', !sh.querySelector('.jzchip.on'));
+
+  const firstCard=cells.find(c=>c.dataset.surah==='36');
+  r0=+d.body.dataset.render;
+  firstCard.click();
+  await waitFor(()=>+d.body.dataset.render>r0);
+  t('picking a surah closes the drawer',
+    await waitFor(()=>!d.querySelector('.sheetclip')));
+  t('picking a surah opens it', w.tilawat.state().surah===36,
+    'surah '+w.tilawat.state().surah);
+  d.querySelector('#picksurah').click();
+  await waitFor(()=>d.querySelector('#sheet'));
+  d.dispatchEvent(new w.KeyboardEvent('keydown',{key:'Escape'}));
+  t('Escape closes the drawer', await waitFor(()=>!d.querySelector('.sheetclip')));
+  t('no drawer nodes left behind', d.querySelectorAll('.sheetclip').length===0,
+    d.querySelectorAll('.sheetclip').length+' left');
+  await nav('s=18&f=1&t=110', true);
+
+  // ---------- reciters ----------
+  const yaser=[...d.querySelectorAll('.qari')].find(b=>b.dataset.id==='yaser');
+  t('Yaser enabled on Al-Kahf', !yaser.disabled);
+  // every registered reciter is offered, with a photo where one exists
+  const allQ=[...d.querySelectorAll('.qari')];
+  t('all registered reciters listed',
+    allQ.length===w.tilawat.reciterCount(), `${allQ.length} shown`);
+  const noPic=allQ.filter(b=>!b.querySelector('.av img')).map(b=>b.dataset.id);
+  t('every reciter has a photo', noPic.length===0, noPic.join(',') || 'all have one');
+  const broken=await Promise.all(allQ.map(async b=>{
+    const im=b.querySelector('.av img'); if(!im) return null;
+    const r=await fetch(im.getAttribute('src')); return r.ok?null:b.dataset.id;}));
+  t('every reciter photo loads', broken.filter(Boolean).length===0,
+    broken.filter(Boolean).join(',') || `${allQ.length} photos`);
+  // the list must not crowd the tafsir off the panel
+  const qbox=d.querySelector('#qaris'), taf=d.querySelector('.taf');
+  t('reciter list is capped and scrolls',
+    qbox.scrollHeight > qbox.clientHeight + 10,
+    `${qbox.scrollHeight}px of content in ${qbox.clientHeight}px`);
+  t('tafsir still has usable room', taf.clientHeight > 150, `${taf.clientHeight}px`);
+  t('the chosen reciter stays visible in the list', (()=>{
+      const on=qbox.querySelector('.qari.on'); if(!on) return false;
+      const a=on.getBoundingClientRect(), b2=qbox.getBoundingClientRect();
+      return a.bottom>b2.top && a.top<b2.bottom; })());
+  // Which surahs Basil has grows as more get split, so ask the data rather
+  // than hard-coding a surah and letting the test rot.
+  const gap=w.tilawat.firstSurahWithout('basil');
+  t('found a surah Basil has no audio for', gap>0, 'surah '+gap);
+  await nav(`s=${gap}&f=1&t=1`, true);
+  const bGap=[...d.querySelectorAll('.qari')].find(b=>b.dataset.id==='basil');
+  t('reciter without audio is disabled', bGap.disabled, 'surah '+gap);
+  t('reciter without audio says so',
+    /لا يوجد تلاوة لتلك الآيات/.test(bGap.textContent),
+    bGap.textContent.trim().slice(0,46));
+  await nav('s=18&f=1&t=10', true);
+  const withAudio=[...d.querySelectorAll('.qari')].find(b=>b.dataset.id==='yaser');
+  t('available reciter shows a plain ayah count',
+    /^\s*\d+\s*آية\s*$/.test(withAudio.querySelector('span span').textContent),
+    withAudio.querySelector('span span').textContent.trim());
+  await nav('s=18&f=1&t=110', true);
+  const q1=w.tilawat.queue();
+  t('queue has 110 ayat', q1.length===110, `${q1.length}`);
+  t('queue points at Yaser', q1.every(x=>x.src.includes('Yaser_Salamah')), q1[0]&&q1[0].src);
+  t('every queue item has a duration', q1.every(x=>x.dur>0),
+    `min ${Math.min(...q1.map(x=>x.dur))}s`);
+  const r=await fetch(q1[0].src);
+  t('first audio file loads', r.ok, 'HTTP '+r.status);
+
+  // ---------- reciter swap where both exist ----------
+  t('opened As-Saffat', await nav('s=37&f=1&t=182', true));
+  const b2=[...d.querySelectorAll('.qari')].find(x=>x.dataset.id==='basil');
+  t('Basil enabled on As-Saffat', !b2.disabled);
+  b2.click();
+  await waitFor(()=>(w.tilawat.queue()[0]||{}).src?.includes('Basil_Mounis'));
+  const q2=w.tilawat.queue();
+  t('swap moves the queue to Basil', q2.length>0 && q2.every(x=>x.src.includes('Basil_Mounis')),
+    q2[0]&&q2[0].src);
+  t('Basil ayah 75 is the long repeated one', (q2.find(x=>x.a===75)||{}).dur>60,
+    ((q2.find(x=>x.a===75)||{}).dur)+'s');
+
+  // ---------- focus + tafsir ----------
+  t('focus ayah 87 of An-Nahl', await nav('s=16&f=1&t=128&a=87', true));
+  t('focused ayah is marked', await waitFor(()=>{
+      const on=d.querySelector('.ayah.on'); return on && on.dataset.ayah==='87'; }),
+    (d.querySelector('.ayah.on')||{}).dataset?.ayah);
+  t('tafsir loaded for the focused ayah',
+    await waitFor(()=>d.querySelector('#tafsir .body') &&
+                      d.querySelector('#tafsir .body').textContent.length>80, 25000),
+    (d.querySelector('#tafsir .body')||{}).textContent?.slice(0,60));
+  t('tafsir carries no leftover markup',
+    !/<|\/div/.test((d.querySelector('#tafsir .body')||{}).textContent||''));
+
+  // ---------- search ----------
+  const hits=w.tilawat.search('الرحمن');
+  t('search finds ayat', hits.length>0, `${hits.length} (capped at 50)`);
+  t('search result carries juz and page', hits[0].j>0 && hits[0].p>0,
+    `${hits[0].s}:${hits[0].a} juz ${hits[0].j} page ${hits[0].p}`);
+  // rasm-tolerant: modern spelling must match the Uthmani orthography
+  const sam=w.tilawat.search('السماوات');
+  t('search tolerates rasm vs modern spelling (السماوات)', sam.length>0, `${sam.length} hits`);
+  const kursi=w.tilawat.search('لا تأخذه سنة ولا نوم');
+  t('phrase search lands on Ayat al-Kursi',
+    kursi.length>0 && kursi[0].s===2 && kursi[0].a===255,
+    kursi[0] ? `${kursi[0].s}:${kursi[0].a}` : 'none');
+  t('search view renders', await nav('q=%D8%A7%D9%84%D9%81%D9%84%D9%82', true));
+  t('search view listed results', d.querySelectorAll('.card[data-hit]').length>0,
+    `${d.querySelectorAll('.card[data-hit]').length} rows`);
+
+  // ---------- RTL transport ----------
+  await nav('s=18&f=1&t=110&a=10', true);
+  await waitFor(()=>w.tilawat.state().idx>=0);
+  const pv=d.querySelector('#prev'), nx=d.querySelector('#next');
+  const iconOf=b=>{const i=b.querySelector('svg.i');
+    return i?{n:i.dataset.icon,mir:i.classList.contains('mir'),paths:i.children.length}:null;};
+  t('icons are real SVG from the library, not text',
+    !!iconOf(pv) && iconOf(pv).paths>0, JSON.stringify(iconOf(pv)));
+  t('previous uses skip_previous, mirrored for RTL',
+    iconOf(pv).n==='skip_previous' && iconOf(pv).mir, JSON.stringify(iconOf(pv)));
+  t('next uses skip_next, mirrored for RTL',
+    iconOf(nx).n==='skip_next' && iconOf(nx).mir, JSON.stringify(iconOf(nx)));
+  // The skip buttons mirror with reading direction; the play triangle does
+  // not, the same as every media player including Arabic ones.
+  t('play uses play_arrow and is NOT mirrored',
+    iconOf(d.querySelector('#play')).n==='play_arrow' &&
+    !iconOf(d.querySelector('#play')).mir, JSON.stringify(iconOf(d.querySelector('#play'))));
+  // An icon name that is not in icons.json yields an empty <svg>: the button
+  // still lays out, so it ships looking like a blank gap. Catch that here.
+  const empties=[...d.querySelectorAll('button svg')]
+    .filter(x=>x.children.length===0)
+    .map(x=>(x.dataset.icon||'?')+' in #'+(x.closest('button').id||x.closest('button').className));
+  t('every button icon actually has artwork', empties.length===0,
+    empties.slice(0,4).join(' | ') || `${d.querySelectorAll('button svg').length} icons checked`);
+  t('the mini-window button has its icon',
+    d.querySelector('#pip svg').children.length>0,
+    d.querySelector('#pip svg').dataset.icon);
+  t('no emoji glyphs left in the chrome',
+    !/[⌂☰⏮⏭⏸◀▶⧉▾🔍]/.test(d.querySelector('.top').textContent
+      + d.querySelector('.player').textContent),
+    JSON.stringify((d.querySelector('.player').textContent||'').trim()));
+  // the left-hand button must actually move forward through the surah
+  const at=()=>{ const st=w.tilawat.state(), q=w.tilawat.queue();
+                 return (st.idx>=0 && q[st.idx]) ? q[st.idx].a : null; };
+  t('an ayah is queued before stepping',
+    await waitFor(()=>at()!==null, 6000),
+    `idx ${w.tilawat.state().idx}, queue ${w.tilawat.queue().length}`);
+  const a0=at();
+  nx.click(); await sleep(250);
+  const a1=at();
+  t('the left button advances to the next ayah', a0!==null && a1===a0+1, `${a0} -> ${a1}`);
+  pv.click(); await sleep(250);
+  const a2=at();
+  t('the right button steps back an ayah', a2===a0, `${a1} -> ${a2}`);
+  d.querySelector('#audio').pause(); w.tilawat.state().playing=false;
+
+  {
+    // ---------- floating mini window ----------
+    const pipBtn=d.querySelector('#pip');
+    t('mini-window button present', !!pipBtn);
+    t('mini-window button is labelled, not a bare icon',
+      /نافذة عائمة/.test(pipBtn.textContent), pipBtn.textContent.trim());
+    t('mini-window button sits with the other toggles',
+      pipBtn.classList.contains('tog'), pipBtn.className);
+    const pr2=pipBtn.getBoundingClientRect();
+    t('mini-window button is not jammed against the edge', pr2.left > 24,
+      `x=${Math.round(pr2.left)}`);
+    t('mini-window is offered on this browser',
+      ('documentPictureInPicture' in w) ? !pipBtn.disabled : pipBtn.disabled,
+      ('documentPictureInPicture' in w) ? 'API present' : 'API absent, button disabled');
+    // render its contents into a detached node: a real PiP window needs a
+    // user gesture and an OS window, neither available to a headless run
+    const host=d.createElement('div'); d.body.appendChild(host);
+    const els=w.tilawat.pipInto(host);
+    await waitFor(()=>host.querySelector('.r,.u'));
+    t('mini window names the surah', /الكهف/.test(host.querySelector('.t b').textContent),
+      host.querySelector('.t b').textContent);
+    t('mini window shows ayah, juz and page',
+      /آية\s*10/.test(host.textContent) && /جزء/.test(host.textContent)
+        && /صفحة/.test(host.textContent),
+      host.querySelector('.t span').textContent);
+    const acts=[...host.querySelectorAll('.c button')].map(b=>b.dataset.act);
+    t('mini window has transport buttons', acts.join(',')==='prev,play,next,replay',
+      acts.join(','));
+    // it must read the same way round as the main player, which is RTL:
+    // prev on the right pointing right, next on the left pointing left
+    const mainOrder=[...d.querySelectorAll('.player #prev,.player #play,.player #next')]
+      .map(b=>b.id);
+    t('mini transport is ordered like the main player',
+      acts.slice(0,3).join(',')===mainOrder.join(','),
+      `${acts.slice(0,3).join(',')} vs ${mainOrder.join(',')}`);
+    const px=b=>host.querySelector(`[data-act=${b}]`).getBoundingClientRect().left;
+    t('prev sits to the right of next (RTL)', px('prev') > px('next'),
+      `prev x=${Math.round(px('prev'))}, next x=${Math.round(px('next'))}`);
+    const picon=b=>host.querySelector(`[data-act=${b}] svg`).dataset.icon;
+    t('mini prev uses skip_previous', picon('prev')==='skip_previous', picon('prev'));
+    t('mini next uses skip_next', picon('next')==='skip_next', picon('next'));
+    const blank=[...host.querySelectorAll('.c button svg')]
+      .filter(x=>x.children.length===0).map(x=>x.dataset.icon||'?');
+    t('mini window icons all have artwork', blank.length===0,
+      blank.join(',') || `${host.querySelectorAll('.c button svg').length} icons`);
+    t('mini window play button reflects state',
+      host.querySelector('[data-act=play] svg').dataset.icon===
+        (w.tilawat.state().playing?'pause':'play_arrow'));
+    await waitFor(()=>{const n=host.querySelector('.r'); return n && n.textContent.trim();},8000);
+    const pipLine=host.querySelector('.r');
+    t('mini window renders the ayah rasm', !!pipLine && isGlyph(pipLine.textContent),
+      pipLine ? 'U+'+(pipLine.textContent.codePointAt(0)||0).toString(16).toUpperCase()
+              : 'fell back to text');
+    // its buttons drive the same playback
+    const before=w.tilawat.state().idx;
+    host.querySelector('[data-act=next]').click();
+    await sleep(250);
+    t('mini window next advances the main player',
+      w.tilawat.state().idx===before+1, `${before} -> ${w.tilawat.state().idx}`);
+    host.querySelector('[data-act=prev]').click();
+    await sleep(250);
+    d.querySelector('#audio').pause(); w.tilawat.state().playing=false;
+    host.remove();
+  }
+
+  // ---------- jumping to a far ayah from search ----------
+  // Reported: searching "حق تلاو" opened Al-Baqarah but the viewer showed
+  // ayah ~80 with nothing focused, and play started from ayah 1.
+  const hit = w.tilawat.search('حق تلاو')[0];
+  t('search finds 2:121', hit && hit.s===2 && hit.a===121,
+    hit ? `${hit.s}:${hit.a}` : 'none');
+  const before = +d.body.dataset.render;
+  w.tilawat.open(2, 121);
+  await waitFor(()=>+d.body.dataset.render > before);
+  t('focused ayah is 121, not something else',
+    await waitFor(()=>{ const on=d.querySelector('.ayah.on');
+                        return on && on.dataset.ayah==='121'; }),
+    (d.querySelector('.ayah.on')||{}).dataset?.ayah);
+  await waitFor(()=>d.querySelector('#a121 .rasm').dataset.done==='1');
+  await sleep(500);
+  const box = d.querySelector('#a121').getBoundingClientRect();
+  const stage = d.querySelector('#stage').getBoundingClientRect();
+  t('ayah 121 is actually inside the viewer',
+    box.top < stage.bottom && box.bottom > stage.top,
+    `ayah top ${Math.round(box.top)}, stage ${Math.round(stage.top)}-${Math.round(stage.bottom)}`);
+  t('ayah 121 glyphs rendered', isGlyph(d.querySelector('#a121 .rasm').textContent));
+  const st2=w.tilawat.state();
+  t('player position moved to the focused ayah',
+    st2.idx>=0 && w.tilawat.queue()[st2.idx].a===121,
+    st2.idx>=0 ? 'queued ayah '+w.tilawat.queue()[st2.idx].a : 'idx '+st2.idx);
+  t('play starts from 121, not from ayah 1', (()=>{
+      d.querySelector('#play').click();
+      const q=w.tilawat.queue()[w.tilawat.state().idx];
+      d.querySelector('#play').click();
+      return q && q.a===121;
+    })(), 'started at ayah '+(w.tilawat.queue()[w.tilawat.state().idx]||{}).a);
+  w.tilawat.state().playing=false;
+
+  // ---------- reader (silent) mode keeps the shaikh's timing ----------
+  await nav('s=112&f=1&t=4', true);
+  const sq=w.tilawat.queue();
+  d.querySelector('#silent').click();
+  t('silent mode on', w.tilawat.state().silent);
+  d.querySelector('#play').click();
+  await sleep(400);
+  const st=w.tilawat.state();
+  t('silent mode plays with no audio element src',
+    st.playing && !d.querySelector('#audio').getAttribute('src'));
+  t('silent mode holds each ayah for the reciter duration',
+    st.timer!==null && sq[0].dur>0, `ayah 1 = ${sq[0].dur}s`);
+  d.querySelector('#play').click();
+  d.querySelector('#silent').click();
+
+  document.getElementById('sum').innerHTML =
+    `<b class="${fail?'bad':'ok'}">${pass} passed, ${fail} failed</b>`;
+  document.title = fail ? `FAIL ${fail}` : `OK ${pass}`;
+}
+
+run().catch(e=>{
+  t('harness crashed', false, e.message+' @'+(e.stack||'').split('\n')[1]);
+  document.getElementById('sum').innerHTML=`<b class="bad">harness error: ${e.message}</b>`;
+  document.title='FAIL harness';
+});
+</script>
+</body>
+</html>

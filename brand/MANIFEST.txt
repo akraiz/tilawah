@@ -1,0 +1,20 @@
+tilawah mark — build f47a488f — 2026-12-09
+
+8f648801309a9a03      3376  apple-touch.png
+16b3a09befcb635a      3877  favicon-dark.ico
+3bca9ca5829a8003      3581  favicon.ico
+150548c32e6ee9f1      7330  favicon.svg
+fc4e2cad6a6e424a      4330  icon-192-dark.png
+85638e4b57e72b30      4298  icon-192.png
+eec9eb58fbbe84a9     12453  icon-512-dark.png
+c4c3516f67825886     12274  icon-512.png
+bcac6f70a8b7445b      8780  icon-maskable.png
+55817909d71bd808     12155  lockup-dark.svg
+712a517341df64a1     12155  lockup.svg
+bc0c8fa314a229c6      2507  mark-16.svg
+ca27bb92421c020d      7240  mark-dark.svg
+3bd46506b076e6c4      7266  mark-mono.svg
+79774bd3621b5184      7240  mark.svg
+e164c38e17d98113       674  site.webmanifest
+
+Quote the build id when reporting on these files.

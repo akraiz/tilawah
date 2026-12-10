@@ -1,0 +1,28 @@
+# The audio. 72,633 files, 23 GB — no repository should carry this.
+# Nine reciters stream from everyayah.com; the three cut here live in the
+# media bucket. tools/upload_media.py puts them there.
+*/Ayat/
+*/Surahs/
+*.mp3
+*.mp4
+
+# Fetched caches, rebuildable and large
+app/fonts/p*.woff2
+app/tafsir/
+.reelbuild/
+.posterbuild/
+reels/
+posters/
+
+# Local noise
+.DS_Store
+**/.DS_Store
+__pycache__/
+*.pyc
+.vercel/
+brand/_*.json
+brand/_*.py
+brand/*.zip
+
+# a source archive, not needed to run or build
+app/hafs-3.0.zip
