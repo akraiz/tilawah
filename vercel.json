@@ -2,21 +2,42 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "cleanUrls": true,
   "rewrites": [
-    { "source": "/", "destination": "/app/index.html" },
-    { "source": "/tafsir/:surah/:ayah", "destination": "/api/tafsir?s=:surah&a=:ayah" }
+    {
+      "source": "/",
+      "destination": "/app"
+    },
+    {
+      "source": "/tafsir/:surah/:ayah",
+      "destination": "/api/tafsir?s=:surah&a=:ayah"
+    }
   ],
   "headers": [
     {
       "source": "/app/data/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=3600, s-maxage=86400" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600, s-maxage=86400"
+        }
+      ]
     },
     {
       "source": "/app/fonts/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=31536000, immutable" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
     },
     {
       "source": "/brand/(.*)",
-      "headers": [{ "key": "Cache-Control", "value": "public, max-age=604800" }]
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
     }
   ]
 }

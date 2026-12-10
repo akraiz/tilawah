@@ -26,3 +26,5 @@ brand/*.zip
 
 # a source archive, not needed to run or build
 app/hafs-3.0.zip
+.vercel
+.env*

@@ -1,0 +1,39 @@
+# Vercel does not read .gitignore, so the same exclusions are repeated here.
+# Without them the CLI tries to upload all 73,648 files in this folder, 23 GB
+# of audio included, and is refused at 15,000.
+#
+# The reciter folders themselves must stay: each holds an avatar.png the app
+# serves. Only their audio is excluded.
+
+*/Ayat/
+*/Surahs/
+*.mp3
+*.mp4
+
+# Rebuildable caches
+app/fonts/p*.woff2
+app/tafsir/
+.reelbuild/
+.posterbuild/
+reels/
+posters/
+
+# Not needed to serve the site
+tools/
+DEPLOY.md
+START_TILAWAT.command
+app/serve.py
+app/build_data.py
+app/hafs-3.0.zip
+brand/_*.json
+brand/_*.py
+brand/*.zip
+brand/MANIFEST.txt
+
+.DS_Store
+**/.DS_Store
+__pycache__/
+*.pyc
+.git/
+.vercel/
+.env*

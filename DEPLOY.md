@@ -87,9 +87,19 @@ and delegates.
 4. In the Cloudflare zone:
 
 ```
-A      @      76.76.21.21            DNS only
-CNAME  www    cname.vercel-dns.com   DNS only
+CNAME  @      5d04b01305c501df.vercel-dns-017.com   DNS only
+CNAME  www    cname.vercel-dns.com                  DNS only
 ```
+
+A CNAME at the apex is not legal DNS, but Cloudflare flattens it to the
+addresses behind it, so it works here and is what Vercel now asks for. The
+older `A @ 76.76.21.21` is still served as a fallback; ask Vercel rather than
+assuming either, with `vercel domains verify tilawah.space`, since the target
+is per-project.
+
+Vercel can also write these itself: `vercel domains verify tilawah.space`
+prints a Domain Connect link that opens Cloudflare with the change staged for
+approval.
 
 DNS only, the grey cloud, on both. Vercel terminates its own TLS; proxying
 Cloudflare in front of it serves a certificate for the wrong origin unless the
