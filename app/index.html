@@ -294,6 +294,28 @@
   /* With nine reciters the list would squeeze the tafsir off the panel, so it
      scrolls within its own share and the tafsir always keeps room. */
   #qaris{overflow-y:auto;min-height:0}
+  .tabs{display:flex;gap:4px;margin:0 0 8px;border-bottom:1px solid var(--line)}
+  .tab{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.04em;
+       padding:7px 11px;border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tab.on{color:var(--ink);border-bottom-color:var(--accent,#7c7566)}
+  .perfhead{font-size:11px;color:var(--muted);line-height:1.9;margin-bottom:6px}
+  .perfhead b{color:var(--ink);font-weight:700}
+  .maqam{display:flex;align-items:baseline;gap:6px;font-size:12px;margin:2px 0 9px}
+  .maqam .nm{font-weight:700;font-size:15px}
+  .conf{flex:1;height:3px;background:var(--line);border-radius:2px;overflow:hidden}
+  .conf i{display:block;height:100%;background:var(--accent,#7c7566)}
+  .chart{width:100%;display:block;overflow:visible}
+  .chart .grid{stroke:var(--line);stroke-width:1}
+  .chart .gridlbl{font-size:8px;fill:var(--muted)}
+  .chart .ribbon{fill:var(--accent,#7c7566);fill-opacity:.42}
+  .chart .line{fill:none;stroke:var(--accent,#7c7566);stroke-width:1.4;
+               stroke-linejoin:round;stroke-linecap:round}
+  .chart .held{fill:var(--accent,#7c7566);fill-opacity:.9}
+  .chart .heldlbl{font-size:8px;fill:var(--muted)}
+  .chart .rest{fill:var(--line);fill-opacity:.55}
+  .chart .head{stroke:var(--ink);stroke-width:1}
+  .perfnote{font-size:10px;color:var(--muted);line-height:1.85;margin-top:10px;
+            padding-top:8px;border-top:1px solid var(--line)}
   .rsec h3,.taftitle{font-size:11px;font-weight:700;color:var(--muted);letter-spacing:.06em;
                      padding:12px 14px 8px}
   .qari{display:flex;align-items:center;gap:10px;width:100%;padding:9px 14px;text-align:start}
@@ -601,9 +623,20 @@
       <h3>القرّاء</h3>
       <div id="qaris"></div>
     </div>
-    <div class="taftitle">التفسير · في ظلال القرآن</div>
-    <div class="taf" id="tafsir">
-      <div class="empty" style="padding:24px 0;font-size:12px">اختر آية لعرض تفسيرها</div>
+    <!-- Two readings of the same ayah, one at a time. The analysis must never
+         sit over the mushaf, so it shares the tafsir's panel rather than
+         taking space from the page. -->
+    <div id="tafwrap">
+      <div class="tabs" id="rtabs">
+        <button class="tab on" id="tab-tafsir" data-pane="tafsir">التفسير</button>
+        <button class="tab" id="tab-perf" data-pane="perf">الأداء</button>
+      </div>
+      <div class="taf" id="tafsir">
+        <div class="empty" style="padding:24px 0;font-size:12px">اختر آية لعرض تفسيرها</div>
+      </div>
+      <div class="taf" id="perf" hidden>
+        <div class="empty" style="padding:24px 0;font-size:12px">اختر آية لتحليل أدائها</div>
+      </div>
     </div>
   </aside>
 
@@ -792,6 +825,8 @@ async function boot(){
   }
   paintStatic();
   mountBrandAyah();
+  try{ const pane=localStorage.getItem('tilawat.pane');
+       if(pane==='perf') setPane('perf'); }catch(e){}
   Q.byId={}; Q.surahs.forEach(s=>Q.byId[s.id]=s);
   Q.index=[];
   Q.surahs.forEach(s=>{
@@ -816,8 +851,10 @@ async function boot(){
   // The panels hand back the rail's own nodes, so these work at any width:
   // on a wide screen the rail is already on screen and the panel is simply
   // another way to reach it.
-  $('#gotaf').onclick  = ()=>openPanel('التفسير · في ظلال القرآن',
-                                       [$('#tafsir')], true, 'tafsir');
+  $('#gotaf').onclick  = ()=>openPanel('التفسير · الأداء',
+                                       [$('#tafwrap')], true, 'tafsir');
+  for(const b of document.querySelectorAll('#rtabs .tab'))
+    b.onclick = ()=>setPane(b.dataset.pane);
   $('#pqari').onclick  = ()=>openPanel('القرّاء', [$('#qaris')], true, 'qaris');
   $('#drive').onclick  = ()=>setUI('drive');
   $('#tvmode').onclick = ()=>setUI('tv');
@@ -871,7 +908,9 @@ async function boot(){
   });
   const au=$('#audio');
   au.addEventListener('ended', advance);
-  au.addEventListener('timeupdate', ()=>{ if(!S.silent&&au.duration) setBar(au.currentTime/au.duration); });
+  au.addEventListener('timeupdate', ()=>{ if(!S.silent&&au.duration) setBar(au.currentTime/au.duration); perfTick(); });
+  au.addEventListener('pause',  perfTick);
+  au.addEventListener('play',   perfTick);
   window.addEventListener('hashchange', route);
   route();
 }
@@ -1605,6 +1644,7 @@ function focus(a, scroll, jump){
     if(i>=0){ S.idx=i; updatePos(); }
   }
   loadTafsir(S.surah,a);
+  loadPerf(S.surah,a);
   syncPip();
 }
 
@@ -1936,6 +1976,557 @@ function updatePos(){
     : (on ? `${s.name} · ${S.queue.length} آية جاهزة` : `${s.name} · لا يوجد تلاوة`);
 }
 
+
+/* ===================== the recitation, measured =========================
+
+   The mushaf marks the rule: this madd is six harakat, this noon is hidden.
+   It says nothing about what a given qari actually did. This reads the audio
+   back and draws the performance: where his voice went, what he held, where
+   he breathed, and which مقام the pitches sit in.
+
+   Measured, never prescribed. Nothing here checks anyone's tajwid. When the
+   reading and the rule disagree the honest answer is that one of them is an
+   artefact, and from the signal alone there is no telling which.
+
+   It runs in the browser on the same file the player is playing, so it needs
+   no precomputed data and works for any reciter. Decoding audio is subject to
+   CORS where plain playback is not, which is the one thing that can stop it.  */
+
+// Degrees in cents above the tonic. The quarter tones are the whole point:
+// the half-flat third is what separates راست from عجم and بيّاتي from كرد,
+// and quantising to the twelve-tone grid erases exactly the information that
+// identifies the maqam.
+const MAQAMAT = [
+  {name:'راست',   deg:[0,200,350,500,700,900,1050]},
+  {name:'بيّاتي',  deg:[0,150,300,500,700,800,1000]},
+  {name:'حجاز',   deg:[0,100,400,500,700,800,1000]},
+  {name:'نهاوند', deg:[0,200,300,500,700,800,1000]},
+  {name:'كرد',    deg:[0,100,300,500,700,800,1000]},
+  {name:'عجم',    deg:[0,200,400,500,700,900,1100]},
+  {name:'صبا',    deg:[0,150,300,400,600,800,1000]},
+  {name:'سيكاه',  deg:[0,150,350,500,700,850,1050]},
+];
+
+const SR = 8000;          // recitation F0 lives far below 4kHz
+const HOP = 0.020;        // 50 frames a second
+const WIN = 0.100;
+const F0_MIN = 65, F0_MAX = 450;
+
+/* Offline, not a live AudioContext: decoding needs no output device, is not
+   subject to the autoplay gesture rule, and does not compete with the element
+   actually playing the recitation.
+
+   One context for the whole page, not one per file. A browser allows only a
+   handful of audio contexts to exist at once, and allocating one per ayah
+   spends that budget in a few taps: the first decode returns and every later
+   one hangs, with no error to catch. */
+let _dec = null;
+function decoder(){
+  if(!_dec){
+    const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    _dec = new OC(1, 1, 44100);
+  }
+  return _dec;
+}
+
+const perfCache = new Map();
+let perfSeq = 0, perfCur = null;
+
+/* Average to mono and resample. Cheap linear interpolation is fine: we are
+   after a fundamental under 450Hz, not fidelity. */
+function toMono8k(ab){
+  const n = Math.round(ab.duration * SR), out = new Float32Array(n);
+  const chs = [];
+  for(let c=0;c<ab.numberOfChannels;c++) chs.push(ab.getChannelData(c));
+  const ratio = ab.sampleRate / SR;
+  for(let i=0;i<n;i++){
+    const x = i*ratio, j = x|0, f = x-j;
+    let s = 0;
+    for(const ch of chs){
+      const a = ch[j]||0, b = ch[j+1]!==undefined ? ch[j+1] : a;
+      s += a + (b-a)*f;
+    }
+    out[i] = s/chs.length;
+  }
+  return out;
+}
+
+/* YIN. The cumulative mean normalised difference is what makes it robust to
+   amplitude, and the parabolic step is what gets it below the sample grid,
+   which matters when a quarter tone is 50 cents wide. */
+function yin(buf, off, win, thresh){
+  const maxLag = Math.min((SR/F0_MIN)|0, win>>1), minLag = (SR/F0_MAX)|0;
+  const d = new Float32Array(maxLag+1);
+  for(let tau=minLag; tau<=maxLag; tau++){
+    let s=0;
+    for(let j=0;j<win-maxLag;j++){ const x=buf[off+j]-buf[off+j+tau]; s+=x*x; }
+    d[tau]=s;
+  }
+  let run=0, best=-1;
+  const cm = new Float32Array(maxLag+1);
+  for(let tau=minLag; tau<=maxLag; tau++){
+    run += d[tau];
+    cm[tau] = run ? d[tau]*(tau-minLag+1)/run : 1;
+  }
+  for(let tau=minLag+1; tau<maxLag; tau++){
+    if(cm[tau]<thresh && cm[tau]<=cm[tau+1]){ best=tau; break; }
+  }
+  if(best<0){
+    let m=Infinity;
+    for(let tau=minLag; tau<=maxLag; tau++) if(cm[tau]<m){ m=cm[tau]; best=tau; }
+    if(m>0.6) return null;                       // nothing periodic here
+  }
+  const a=cm[best-1], b=cm[best], c=cm[best+1], den=a-2*b+c;
+  const shift = den ? 0.5*(a-c)/den : 0;
+  return { hz: SR/(best+shift), clarity: 1-b };
+}
+
+function track(x){
+  const win = Math.round(WIN*SR), hop = Math.round(HOP*SR);
+  const hz=[], cl=[], rms=[];
+  for(let off=0; off+win<x.length; off+=hop){
+    let e=0; for(let j=0;j<win;j++) e+=x[off+j]*x[off+j];
+    const r = Math.sqrt(e/win);
+    rms.push(r);
+    const p = r>0.004 ? yin(x, off, win, 0.14) : null;
+    hz.push(p && p.clarity>0.45 ? p.hz : 0);
+    cl.push(p ? p.clarity : 0);
+  }
+  return { hz, cl, rms };
+}
+
+/* Halving and doubling are YIN's characteristic failure, and an octave jump
+   reads as a dramatic leap that never happened. Each frame is pulled towards
+   the local median before anything downstream sees it. */
+function unoctave(hz){
+  // Two passes, each reading a frozen copy. Correcting in place made the
+  // reference drift: a frame already moved an octave then pulled its
+  // neighbours after it, so one bad estimate could take a whole phrase with
+  // it. The second pass catches what the first could not, now that the
+  // reference around it is clean.
+  let out = hz.slice();
+  for(let pass=0; pass<2; pass++){
+    const src = out.slice();
+    out = src.slice();
+    for(let i=0;i<src.length;i++){
+      if(!src[i]) continue;
+      const near=[];
+      for(let j=Math.max(0,i-6); j<Math.min(src.length,i+7); j++) if(src[j]) near.push(src[j]);
+      if(near.length<4) continue;
+      near.sort((a,b)=>a-b);
+      const med = near[near.length>>1];
+      let best=out[i], bd=Math.abs(Math.log2(out[i]/med));
+      for(const k of [2,0.5]){
+        const d=Math.abs(Math.log2(src[i]*k/med));
+        if(d<bd){ bd=d; best=src[i]*k; }
+      }
+      out[i]=best;
+    }
+  }
+  // a lone voiced frame between two silences is noise, not a note
+  for(let i=1;i<out.length-1;i++) if(out[i] && !out[i-1] && !out[i+1]) out[i]=0;
+
+  const med=out.slice();
+  for(let i=0;i<out.length;i++){
+    if(!out[i]) continue;
+    const w=[];
+    for(let j=i-1;j<=i+1;j++) if(out[j]) w.push(out[j]);
+    w.sort((a,b)=>a-b); med[i]=w[w.length>>1];
+  }
+  const sm=med.slice();
+  for(let i=0;i<med.length;i++){
+    if(!med[i]) continue;
+    let s=0,n=0;
+    for(let j=i-1;j<=i+1;j++) if(med[j]){ s+=med[j]; n++; }
+    sm[i]=s/n;
+  }
+  return sm;
+}
+
+const cents = (f, ref) => 1200*Math.log2(f/ref);
+
+/* A long steady pitch is a held vowel, and in recitation a held vowel is
+   overwhelmingly a madd or the vowel carrying a waqf. Found from the signal,
+   so it is what was sung, not what the page asks for. */
+function heldNotes(hz, minDur=0.32, tol=55){
+  const out=[]; let i=0;
+  while(i<hz.length){
+    if(!hz[i]){ i++; continue; }
+    let j=i, acc=[hz[i]];
+    while(j+1<hz.length && hz[j+1]){
+      const med = acc.slice().sort((a,b)=>a-b)[acc.length>>1];
+      if(Math.abs(cents(hz[j+1], med))>tol) break;
+      acc.push(hz[j+1]); j++;
+    }
+    const dur = (j-i+1)*HOP;
+    if(dur>=minDur){
+      const med = acc.slice().sort((a,b)=>a-b)[acc.length>>1];
+      out.push({t0:i*HOP, t1:(j+1)*HOP, dur, hz:med});
+    }
+    i = j+1;
+  }
+  return out;
+}
+
+function rests(rms, minDur=0.18){
+  const peak = Math.max(...rms) || 1, floor = peak*0.055;
+  const out=[]; let i=0;
+  while(i<rms.length){
+    if(rms[i]>floor){ i++; continue; }
+    let j=i; while(j+1<rms.length && rms[j+1]<=floor) j++;
+    const dur=(j-i+1)*HOP;
+    if(dur>=minDur) out.push({t0:i*HOP, t1:(j+1)*HOP, dur});
+    i=j+1;
+  }
+  return out;
+}
+
+/* Octave-wrapped pitch histogram, cross-correlated against the templates.
+   A reciter picks his own pitch and holds no reference, so the tonic has to
+   be found rather than assumed, and the shift that best fits a template is
+   the estimate of it. */
+function estimateMaqam(hz, rms){
+  const BINS=48, W=1200/BINS;                   // 25-cent bins
+  const h = new Float64Array(BINS);
+  const voiced = hz.filter(Boolean);
+  if(voiced.length<25) return null;
+  const ref = voiced.slice().sort((a,b)=>a-b)[voiced.length>>1];
+  // A phrase comes to rest on the tonic, so the notes just before a breath
+  // say far more about where the قرار is than the notes rushing between
+  // them. Those get counted three times.
+  const cadence = new Float32Array(hz.length);
+  for(let i=0;i<hz.length;i++){
+    if(!hz[i]) continue;
+    let gap=0, j=i+1;
+    while(j<hz.length && !hz[j]){ gap++; j++; }
+    if(j>=hz.length || gap*HOP>0.12) cadence[i]=1;       // last note of a phrase
+  }
+  for(let i=hz.length-1;i>=0;i--)
+    if(!cadence[i] && cadence[i+1] && hz[i]) cadence[i]=1; // and the approach
+  for(let i=0;i<hz.length;i++){
+    if(!hz[i]) continue;
+    const c = ((cents(hz[i], ref)%1200)+1200)%1200;
+    h[Math.floor(c/W)%BINS] += (rms[i]||0.001) * (cadence[i]?3:1);
+  }
+  const tot = h.reduce((a,b)=>a+b,0) || 1;
+  for(let i=0;i<BINS;i++) h[i]/=tot;
+
+  // Centred correlation, not plain cosine. Every maqam template is seven
+  // bumps spread over the octave, so they all share a large constant part,
+  // and an uncentred dot product measures mostly that: each maqam scores
+  // about the same and the reading collapses to a tie. Removing the mean
+  // leaves only where the weight actually sits, which is the whole question.
+  const centre = v => {
+    const mu = v.reduce((a,b)=>a+b,0)/v.length;
+    const c = v.map(x=>x-mu);
+    const n = Math.hypot(...c) || 1;
+    return c.map(x=>x/n);
+  };
+  const tpl = m => {
+    const v = new Array(BINS).fill(0);
+    for(const d of m.deg){
+      const c = d/W;
+      for(let i=0;i<BINS;i++){
+        let dist = Math.abs(i-c); dist = Math.min(dist, BINS-dist);
+        v[i] += Math.exp(-(dist*dist)/(2*0.8*0.8));   // a degree is a bump
+      }
+    }
+    return centre(v);
+  };
+  const hc = centre([...h]);
+
+  /* The tonic has to be settled before the maqam, not along with it.
+
+     نهاوند, كرد and عجم are the same seven pitches read from three different
+     starting notes, the way minor, phrygian and major are one scale rotated.
+     A histogram wrapped to the octave cannot see the difference, and a search
+     free to choose any tonic will fit all three equally well and report a
+     three-way tie, which is what it did.
+
+     So: find where the phrases come to rest, call that the قرار, and only
+     then ask which maqam sits on it. The cadence notes were already weighted
+     for this; here they are used alone. */
+  const hcad = new Float64Array(BINS);
+  for(let i=0;i<hz.length;i++){
+    if(!hz[i] || !cadence[i]) continue;
+    const c = ((cents(hz[i], ref)%1200)+1200)%1200;
+    hcad[Math.floor(c/W)%BINS] += (rms[i]||0.001);
+  }
+  const anyCad = hcad.reduce((a,b)=>a+b,0) > 0;
+  const src = anyCad ? hcad : h;
+  // smooth, so a tonic sung slightly flat still peaks in one place
+  let root=0, rbest=-1;
+  for(let i=0;i<BINS;i++){
+    const s = src[(i-1+BINS)%BINS]*0.5 + src[i] + src[(i+1)%BINS]*0.5;
+    if(s>rbest){ rbest=s; root=i; }
+  }
+  const shifts=[root, (root+1)%BINS, (root-1+BINS)%BINS];
+
+  const scored=[];
+  for(const m of MAQAMAT){
+    const v = tpl(m);
+    for(const s of shifts){
+      let dot=0;
+      for(let i=0;i<BINS;i++) dot += hc[(i+s)%BINS]*v[i];
+      scored.push({maqam:m, shift:s, score:dot});
+    }
+  }
+  scored.sort((a,b)=>b.score-a.score);
+
+  // One name with a confidence number would be a lie dressed as a reading.
+  // The maqamat share most of their degrees, so the margin between the best
+  // two is always small and a ratio of it always collapses to nothing. Rank
+  // them instead and show how the weight is divided: that is what the
+  // histogram actually says, and it is honest about the near-misses.
+  const best = new Map();
+  for(const s of scored) if(!best.has(s.maqam.name)) best.set(s.maqam.name, s);
+  const cands = [...best.values()].sort((a,b)=>b.score-a.score).slice(0,3);
+  const T = 0.055;                       // tuned on synthetic maqam melodies
+  const top0 = cands[0].score;
+  const w = cands.map(c=>Math.exp((c.score-top0)/T));
+  const sum = w.reduce((a,b)=>a+b,0) || 1;
+  // The shift is only known modulo an octave, so the raw figure can land far
+   // below anything that was sung. Fold it into the lowest octave he used:
+   // the قرار sits at or near the bottom of the range, not under it.
+  // A wrapped histogram fixes the tonic only to a pitch class, so the octave
+  // has to be chosen. It is the one nearest the bottom of what he sang, since
+  // the قرار sits at the floor of the range. Picked by rounding rather than by
+  // a boundary test: a tonic landing a hair under the boundary was coming out
+  // an octave high.
+  const bottom = voiced[0];
+  const fold = f => f * Math.pow(2, Math.round(Math.log2(bottom/f)));
+  const list = cands.map((c,i)=>({
+    name: c.maqam.name, deg: c.maqam.deg, p: w[i]/sum,
+    // bin s sits s*W cents ABOVE the reference, so the exponent is positive;
+    // negating it put every قرار a few hundred cents off
+    tonic: fold(ref*Math.pow(2, (c.shift*W)/1200)) }));
+  const top = list[0];
+  return { name: top.name, deg: top.deg, tonic: top.tonic, conf: top.p, cands: list };
+}
+
+function summarise(x, dur){
+  const tr = track(x);
+  const hz = unoctave(tr.hz);
+  const voiced = hz.filter(Boolean).slice().sort((a,b)=>a-b);
+  return {
+    dur: dur!==undefined ? dur : x.length/SR,
+    hz, rms: tr.rms,
+    held: heldNotes(hz), rest: rests(tr.rms),
+    maqam: estimateMaqam(hz, tr.rms),
+    median: voiced.length ? voiced[voiced.length>>1] : 0,
+    lo: voiced[0]||0, hi: voiced[voiced.length-1]||0,
+  };
+}
+
+async function analyse(url){
+  if(perfCache.has(url)) return perfCache.get(url);
+  const r = await fetch(url);
+  if(!r.ok) throw new Error('HTTP '+r.status);
+  const ab = await r.arrayBuffer();
+  /* decodeAudioData can hang rather than reject: it neither resolves nor
+     throws, and the panel then says "analysing" for as long as the page is
+     open. Give it a deadline, throw away the context that stalled, and try
+     once more on a fresh one. If that fails too it is a real failure and the
+     reader is told so. */
+  const decode = () => Promise.race([
+    decoder().decodeAudioData(ab.slice(0)),
+    new Promise((_,rej)=>setTimeout(()=>rej(new Error('decode-timeout')), 20000))
+  ]);
+  let buf;
+  try{ buf = await decode(); }
+  catch(e){
+    if(e.message!=='decode-timeout') throw e;
+    _dec = null;
+    buf = await decode();
+  }
+  const res = summarise(toMono8k(buf), buf.duration);
+  if(perfCache.size>60) perfCache.delete(perfCache.keys().next().value);
+  perfCache.set(url, res);
+  return res;
+}
+
+// SVGNS is already declared where the icons are built.
+const sv=(n,at={})=>{ const e=document.createElementNS(SVGNS,n);
+                      for(const k in at) e.setAttribute(k,at[k]); return e; };
+
+/* Time runs right to left, with the Arabic. Every analysis tool ever built
+   draws it the other way, and against this text that reads backwards: the
+   ayah would end where it starts. */
+function drawPerf(d){
+  const W=340, H=190, PAD_T=10, PAD_B=34, PAD_R=4, PAD_L=26;
+  const svg=sv('svg',{class:'chart', viewBox:`0 0 ${W} ${H}`,
+                      preserveAspectRatio:'none', height:H});
+  const x = t => W - PAD_R - (t/d.dur)*(W-PAD_L-PAD_R);
+  const lo=d.lo||100, hi=d.hi||400;
+  const padC=90;
+  const c0=1200*Math.log2(lo/ (d.median||lo))-padC,
+        c1=1200*Math.log2(hi/ (d.median||hi))+padC;
+  const y = c => PAD_T + (1-(c-c0)/((c1-c0)||1))*(H-PAD_T-PAD_B);
+  const cOf = f => 1200*Math.log2(f/(d.median||f));
+
+  // where he breathed
+  for(const r of d.rest){
+    const xa=x(r.t1), w=Math.max(1, x(r.t0)-x(r.t1));
+    svg.appendChild(sv('rect',{class:'rest', x:xa, y:PAD_T, width:w,
+                               height:H-PAD_T-PAD_B}));
+  }
+
+  // the maqam's degrees, so the contour has something to land on
+  if(d.maqam){
+    for(let oct=-2; oct<=2; oct++) for(const deg of d.maqam.deg){
+      const c = 1200*Math.log2(d.maqam.tonic/(d.median||1)) + deg + oct*1200;
+      if(c<c0||c>c1) continue;
+      const root = deg===0;
+      const ln=sv('line',{class:'grid', x1:PAD_L, x2:W-PAD_R, y1:y(c), y2:y(c)});
+      ln.setAttribute('stroke-dasharray', root?'':'2 4');
+      ln.setAttribute('stroke-opacity', root?'0.85':'0.4');
+      svg.appendChild(ln);
+      if(root){ const lb=sv('text',{class:'gridlbl', x:2, y:y(c)+3});
+                lb.textContent='القرار'; svg.appendChild(lb); }
+    }
+  }
+
+  // the voice: a ribbon whose thickness is how loud he was
+  const peak=Math.max(...d.rms)||1;
+  let ribbon=[], under=[], line=[], segs=[];
+  const flush=()=>{ if(line.length>1) segs.push({line, ribbon, under});
+                    line=[]; ribbon=[]; under=[]; };
+  for(let i=0;i<d.hz.length;i++){
+    if(!d.hz[i]){ flush(); continue; }
+    const t=i*HOP, px=x(t), c=cOf(d.hz[i]), py=y(c);
+    const th=0.8+4.2*Math.min(1,(d.rms[i]||0)/peak);
+    line.push([px,py]); ribbon.push([px,py-th]); under.push([px,py+th]);
+  }
+  flush();
+  for(const s of segs){
+    const pts=[...s.ribbon, ...s.under.reverse()].map(p=>p.join(',')).join(' ');
+    svg.appendChild(sv('polygon',{class:'ribbon', points:pts}));
+    svg.appendChild(sv('polyline',{class:'line',
+      points:s.line.map(p=>p.join(',')).join(' ')}));
+  }
+
+  // what he held, and for how long
+  const yH=H-PAD_B+9;
+  for(const h of d.held){
+    const xa=x(h.t1), w=Math.max(2, x(h.t0)-x(h.t1));
+    svg.appendChild(sv('rect',{class:'held', x:xa, y:yH, width:w, height:3.5, rx:1.75}));
+    if(w>18){
+      const lb=sv('text',{class:'heldlbl', x:xa+w/2, y:yH+14,
+                          'text-anchor':'middle'});
+      lb.textContent=h.dur.toFixed(1)+'ث';
+      svg.appendChild(lb);
+    }
+  }
+  const head=sv('line',{class:'head', x1:-9, x2:-9, y1:PAD_T, y2:H-PAD_B,
+                        opacity:0}); head.id='perfhead';
+  svg.appendChild(head);
+  svg._x = x;
+  return svg;
+}
+
+/* The panel. Kept deliberately plain: it reports what was measured, says what
+   it cannot know, and never grades. */
+function renderPerf(box, d, s, a){
+  box.innerHTML='';
+  const r=A.reciters.find(x=>x.id===S.reciter);
+  const head=el('div','perfhead');
+  const semis = d.lo&&d.hi ? (12*Math.log2(d.hi/d.lo)) : 0;
+  head.innerHTML = `<b>${r?r.title:''}</b> · ${Q.byId[s].name} ${a}`
+    + ` · ${d.dur.toFixed(1)}ث`
+    + (d.median?` · القرار ${d.median.toFixed(0)}هرتز`:'')
+    + (semis?` · المدى ${semis.toFixed(1)} نصف‑درجة`:'');
+  box.appendChild(head);
+
+  if(d.maqam){
+    const m=el('div','maqam');
+    const nm=el('span','nm'); nm.textContent=d.maqam.name;
+    const tag=el('span'); tag.style.cssText='font-size:10px;color:var(--muted)';
+    tag.textContent='تقدير';
+    m.append(nm,tag); box.appendChild(m);
+    const ranks=el('div');
+    ranks.style.cssText='display:grid;grid-template-columns:auto 1fr auto;'
+                      + 'gap:3px 7px;align-items:center;font-size:10px;margin:0 0 10px';
+    for(const c of d.maqam.cands){
+      const n=el('span'); n.textContent=c.name;
+      n.style.cssText='color:var(--muted)'+(c===d.maqam.cands[0]?';color:var(--ink);font-weight:700':'');
+      const bar=el('div','conf'); const fill=document.createElement('i');
+      fill.style.width=Math.round(c.p*100)+'%'; bar.appendChild(fill);
+      const pc=el('span'); pc.textContent=Math.round(c.p*100)+'٪';
+      pc.style.cssText='color:var(--muted);font-variant-numeric:tabular-nums';
+      ranks.append(n,bar,pc);
+    }
+    box.appendChild(ranks);
+  }
+
+  box.appendChild(drawPerf(d));
+
+  const n=el('div','perfnote');
+  n.innerHTML =
+    'الخطّ هو نغمة الصوت، وسُمكه شدّته. الزمن يجري من اليمين إلى اليسار مع النصّ.'
+  + ' الأعمدة الباهتة مواضع السكوت والتنفّس، والقضبان أسفل الرسم نغمات مُطالة،'
+  + ' وطولها بالثواني كما نُطقت.'
+  + '<br>الخطوط الأفقية درجات المقام المُقدَّر. المقام تقدير من توزيع النغمات،'
+  + ' لا قراءة مؤكَّدة، وقد يتحوّل القارئ بين المقامات داخل الآية الواحدة.'
+  + '<br>هذا قياس للأداء كما سُجِّل، وليس حُكمًا على التجويد.';
+  box.appendChild(n);
+}
+
+async function loadPerf(s,a){
+  const box=$('#perf');
+  if(!box || box.hidden || !s || !a) return;
+  const rel = A.have[S.reciter] && A.have[S.reciter][s] && A.have[S.reciter][s][a];
+  const seq = ++perfSeq;
+  perfCur = null;
+  if(!rel){
+    box.innerHTML='<div class="empty" style="padding:20px 0;font-size:12px">'
+                 +'لا تلاوة لهذه الآية عند هذا القارئ.</div>';
+    return;
+  }
+  box.innerHTML='<div class="empty" style="padding:20px 0;font-size:12px">'
+               +'… جارٍ تحليل التلاوة</div>';
+  try{
+    const d=await analyse(mediaURL(rel));
+    if(seq!==perfSeq) return;
+    renderPerf(box, d, s, a);
+    perfCur={s,a,d};
+  }catch(e){
+    if(seq!==perfSeq) return;
+    // Playing a file and reading its samples are different permissions. The
+    // audio can be audible and still be unreadable here.
+    const cors=/Failed to fetch|NetworkError|CORS/i.test(e.message);
+    box.innerHTML='<div class="empty" style="padding:20px 0;font-size:12px;line-height:1.9">'
+      + (cors ? 'تعذّر تحليل هذا الملف: المضيف لا يسمح بقراءة بياناته من المتصفّح'
+              + ' (CORS)، مع أنّ تشغيله يعمل. جرّب قارئًا آخر.'
+              : `تعذّر التحليل (${e.message})`)
+      + '</div>';
+  }
+}
+
+/* The playhead only moves while this ayah is the one being recited. */
+function perfTick(){
+  if(!perfCur) return;
+  const h=document.getElementById('perfhead');
+  if(!h) return;
+  const au=$('#audio');
+  const on = S.playing && !S.silent && S.ayah===perfCur.a && S.surah===perfCur.s
+             && au && !au.paused;
+  h.setAttribute('opacity', on?1:0);
+  if(!on) return;
+  const svg=h.ownerSVGElement, x=svg&&svg._x;
+  if(!x) return;
+  const px=x(Math.min(au.currentTime, perfCur.d.dur));
+  h.setAttribute('x1',px); h.setAttribute('x2',px);
+}
+
+function setPane(name){
+  for(const b of document.querySelectorAll('#rtabs .tab'))
+    b.classList.toggle('on', b.dataset.pane===name);
+  $('#tafsir').hidden = name!=='tafsir';
+  $('#perf').hidden   = name!=='perf';
+  try{ localStorage.setItem('tilawat.pane', name); }catch(e){}
+  if(name==='perf') loadPerf(S.surah, S.ayah);
+}
+
 window.tilawat = { state:()=>S, queue:()=>S.queue, search:t=>matches(t,50),
                    pipInto:(root)=>{ const e=pipBuild(document,window,root);
                                      syncPip(e); return e; },
@@ -1944,6 +2535,12 @@ window.tilawat = { state:()=>S, queue:()=>S.queue, search:t=>matches(t,50),
                    juzOf:(s,a)=>Q.ayat[s][a].j,
                    juzSurahs:j=>Q.juz[j-1].surahs.map(x=>x[0]),
                    remotePath:(r,rel)=>remotePath(r,rel),
+                   pane:n=>setPane(n),
+                   analyseURL:u=>analyse(u),
+                   perf:()=>perfCur,
+                   maqamat:()=>MAQAMAT,
+                   analyseBuffer:x=>summarise(x),
+                   renderPerfInto:(box,d,s,a)=>renderPerf(box,d,s,a),
                    have:()=>A.have,
                    reciterCount:()=>A.reciters.length,
                    reciters:()=>A.reciters,

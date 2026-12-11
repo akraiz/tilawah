@@ -1503,6 +1503,118 @@ async function run(){
       relAttr.length ? relAttr.join(', ') : 'all absolute');
   }
 
+  // ---- the performance panel ------------------------------------------
+  // Synthetic signals, because the ground truth has to be known. Real audio
+  // cannot be decoded here anyway: headless Chrome carries no mp3 decoder.
+  {
+    const SR=8000;
+    const tone=(x,from,dur,hz,amp)=>{
+      for(let i=0;i<dur*SR;i++){
+        const tt=i/SR; let v=0;
+        for(let k=1;k<=8;k++) v+=Math.sin(2*Math.PI*hz*k*tt+k)/(k*k);
+        const j=Math.round(from*SR)+i; if(j<x.length) x[j]+=v*amp;
+      }
+    };
+    // climb the jins, sit on the fifth, come back and rest on the tonic
+    const melody=(deg,tonic)=>{
+      const path=[0,1,2,3,4,3,2,1,0, 2,3,4,5,6,5,4,3,2, 1,0];
+      const x=new Float32Array(SR*14); let tt=0;
+      path.forEach((dg,i)=>{
+        const oct=Math.floor(dg/7), k=((dg%7)+7)%7;
+        tone(x,tt,(i===path.length-1||i===8)?1.0:0.45,
+             tonic*Math.pow(2,(deg[k]+1200*oct)/1200),0.5);
+        tt += ((i===path.length-1||i===8)?1.0:0.45)+0.06;
+        if(i===8) tt+=0.35;
+      });
+      return x;
+    };
+
+    // pitch first: a quarter tone is 50 cents, so the tracker has to be well
+    // inside that or no maqam reading means anything
+    const x1=new Float32Array(SR*5);
+    tone(x1,0.0,1.2,196,0.5); tone(x1,1.6,0.8,220,0.5);
+    tone(x1,2.4,0.2,247,0.5); tone(x1,2.6,0.2,262,0.5);
+    tone(x1,3.2,1.5,294,0.5);
+    const r1=w.tilawat.analyseBuffer(x1);
+    const errs=[[0.3,196],[1.9,220],[2.45,247],[3.8,294]].map(([tt,hz])=>{
+      const got=r1.hz[Math.round(tt/0.020)];
+      return got? Math.abs(1200*Math.log2(got/hz)) : 9999;
+    });
+    t('pitch is tracked to well inside a quarter tone',
+      Math.max(...errs)<15, `worst ${Math.max(...errs).toFixed(0)} cents of 50`);
+    t('sustained notes are found, short ones are not',
+      r1.held.length===3, `${r1.held.length} held, want 3`);
+    t('held durations match what was sung',
+      Math.abs(r1.held[0].dur-1.2)<0.15 && Math.abs(r1.held[2].dur-1.5)<0.2,
+      r1.held.map(h=>h.dur.toFixed(2)).join(' '));
+    t('silences are found', r1.rest.length>=2, `${r1.rest.length} rests`);
+
+    // then the maqam, every one of them, at two different tonics
+    let hit=0, miss=[];
+    for(const m of w.tilawat.maqamat()) for(const tonic of [140,196]){
+      const r=w.tilawat.analyseBuffer(melody(m.deg,tonic));
+      const got=r.maqam && r.maqam.cands[0].name;
+      if(got===m.name && Math.abs(1200*Math.log2(r.maqam.tonic/tonic))<40) hit++;
+      else miss.push(`${m.name}@${tonic}→${got||'none'}`);
+    }
+    t('every maqam is identified, with its tonic, at two pitches',
+      hit===16, miss.length? miss.slice(0,3).join(' ') : '16/16');
+
+    // the panel itself
+    t('the analysis shares the tafsir panel', !!d.querySelector('#tafwrap #perf'));
+    t('two tabs, one pane visible at a time',
+      d.querySelectorAll('#rtabs .tab').length===2
+      && d.querySelector('#tafsir').hidden !== d.querySelector('#perf').hidden,
+      `tafsir hidden=${d.querySelector('#tafsir').hidden} perf hidden=${d.querySelector('#perf').hidden}`);
+    w.tilawat.pane('perf');
+    t('swapping to الأداء hides the tafsir',
+      d.querySelector('#tafsir').hidden && !d.querySelector('#perf').hidden);
+    // the whole point of putting it here: it must never cover the mushaf
+    const pb=d.querySelector('#perf').getBoundingClientRect();
+    const sb=d.querySelector('.stage').getBoundingClientRect();
+    t('the analysis never overlaps the mushaf',
+      pb.right<=sb.left+1 || pb.left>=sb.right-1 || pb.width===0,
+      `perf ${pb.left.toFixed(0)}-${pb.right.toFixed(0)}, stage ${sb.left.toFixed(0)}-${sb.right.toFixed(0)}`);
+    // The drawing is the half a reader actually sees, and nothing above
+    // reaches it, so it is run here on a known analysis.
+    w.tilawat.pane('perf');
+    const dd = w.tilawat.analyseBuffer(melody(w.tilawat.maqamat()[0].deg, 160));
+    w.tilawat.renderPerfInto(d.querySelector('#perf'), dd, 18, 10);
+    const svg = d.querySelector('#perf svg.chart');
+    t('the chart is drawn', !!svg);
+    t('the voice is drawn as a line and a ribbon',
+      svg.querySelectorAll('polyline.line').length>0
+      && svg.querySelectorAll('polygon.ribbon').length>0,
+      `${svg.querySelectorAll('polyline.line').length} lines, `
+      + `${svg.querySelectorAll('polygon.ribbon').length} ribbons`);
+    t('held notes and silences are marked',
+      svg.querySelectorAll('rect.held').length>0
+      && svg.querySelectorAll('rect.rest').length>0,
+      `${svg.querySelectorAll('rect.held').length} held, `
+      + `${svg.querySelectorAll('rect.rest').length} rests`);
+    t('the maqam degrees are drawn as guide lines',
+      svg.querySelectorAll('line.grid').length>0,
+      `${svg.querySelectorAll('line.grid').length} guides`);
+    // time has to run with the Arabic, not against it
+    const pts = svg.querySelector('polyline.line').getAttribute('points')
+                   .trim().split(/\s+/).map(q=>+q.split(',')[0]);
+    t('time runs right to left, with the text',
+      pts[0] > pts[pts.length-1],
+      `first x ${pts[0].toFixed(0)}, last x ${pts[pts.length-1].toFixed(0)}`);
+    t('nothing is drawn outside the chart',
+      [...svg.querySelectorAll('polyline.line')].every(l=>
+        l.getAttribute('points').trim().split(/\s+/).every(q=>{
+          const [xx,yy]=q.split(',').map(Number);
+          return xx>=-1 && xx<=1001 && yy>=-1 && yy<=169; })));
+    t('the reading says it is an estimate, and judges nobody',
+      /تقدير/.test(d.querySelector('#perf').textContent)
+      && /ليس حُكمًا/.test(d.querySelector('#perf').textContent));
+
+    w.tilawat.pane('tafsir');
+    t('swapping back restores the tafsir',
+      !d.querySelector('#tafsir').hidden && d.querySelector('#perf').hidden);
+  }
+
   document.getElementById('sum').innerHTML =
     `<b class="${fail?'bad':'ok'}">${pass} passed, ${fail} failed</b>`;
   document.title = fail ? `FAIL ${fail}` : `OK ${pass}`;
