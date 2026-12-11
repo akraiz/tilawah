@@ -166,8 +166,8 @@ Three consequences this app has to respect.
 
 **Copy never gives you the glyphs.** A glyph string pasted elsewhere is garbage,
 and the same codepoint is a different word on a different page. Every copy
-button puts the **Uthmani Unicode** on the clipboard. Press `النص` on an ayah to
-see exactly what will be copied.
+button puts the **Uthmani Unicode** on the clipboard, never the glyphs that are
+drawn on screen.
 
 **A missing page font is worse than tofu.** The glyphs live in Arabic
 Presentation Forms, a block ordinary system Arabic fonts also cover, so before

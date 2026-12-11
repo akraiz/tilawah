@@ -287,8 +287,6 @@
   .arow .k{color:var(--muted);font-size:11px;margin-inline-end:auto}
   .mini{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:7px;
         background:var(--card);display:inline-flex;align-items:center;gap:5px}
-  .uth{font-size:14px;color:var(--muted);text-align:center;margin-top:8px;line-height:2.05;
-       font-family:'Estedad','Amiri',serif}
 
   /* ---------- right rail ---------- */
   .rsec{border-bottom:1px solid var(--line);flex:none;display:flex;flex-direction:column;
@@ -426,7 +424,6 @@
     .pickbtn{font-size:1rem}
 
     .ayah{padding:1.125rem var(--gut)}
-    .uth{font-size:var(--fs-md)}
 
     /* Two rows: transport you can hit without looking, then everything
        else on a rail that scrolls sideways. */
@@ -1545,11 +1542,8 @@ function ayahRow(sid,a){
                   if(i>=0){ stopClock(); $('#audio').pause(); startAt(i); } };
   const bc=btn('mini','content_copy','نسخ');
   bc.onclick=e=>{ e.stopPropagation(); copy(d.t,bc,'نسخ','content_copy'); };
-  const bt=btn('mini','notes','النص');
-  const u=el('div','uth hide'); u.textContent=d.t;
-  bt.onclick=e=>{ e.stopPropagation(); u.classList.toggle('hide'); };
-  tools.append(k,bp,bc,bt);
-  row.append(tools,u);
+  tools.append(k,bp,bc);
+  row.appendChild(tools);
   // Driving: a tap on the ayah is "play from here". Reaching a small
   // button while moving is not reasonable, and the ayah is the one target
   // on screen large enough to hit without looking.

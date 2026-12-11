@@ -214,10 +214,14 @@ async function run(){
     w.getComputedStyle(d.body).fontFamily.startsWith('"Alan Sans"')
     || w.getComputedStyle(d.body).fontFamily.startsWith('Alan Sans'),
     w.getComputedStyle(d.body).fontFamily.slice(0,40));
-  const uthEl=d.querySelector('.ayah .uth');
-  t('Uthmani line is set in Estedad',
-    /Estedad/.test(w.getComputedStyle(uthEl).fontFamily),
-    w.getComputedStyle(uthEl).fontFamily.slice(0,40));
+  // .qtext is the class on anything holding Quranic Unicode. It used to be
+  // checked through the per-ayah text panel, which no longer exists, so the
+  // rule itself is asserted instead of one element that happened to carry it.
+  const qtextFF = [...w.document.styleSheets].flatMap(s => {
+    try { return [...s.cssRules]; } catch(e) { return []; }
+  }).filter(r => r.selectorText === '.qtext').map(r => r.style.fontFamily)[0] || '';
+  t('the Quranic-text class is set in Estedad',
+    /Estedad/.test(qtextFF), qtextFF.slice(0,40));
   // the marks Alan Sans lacks must actually render in the font we chose
   const MARKS='ۖۗۚۛۜ۟ۥۦ';
   t('Estedad can render the Quranic marks',
@@ -245,10 +249,16 @@ async function run(){
   t('every element holding Quranic marks uses Estedad (or a page font)',
     offenders.length===0, offenders.slice(0,3).join(' | ') || 'none');
 
-  // copy carries Uthmani, never glyphs
-  const uth=d.querySelector('.ayah .uth').textContent;
-  t('copy text is real Arabic Unicode', isArabic(uth), JSON.stringify(uth.slice(0,26)));
-  t('copy text is not glyphs', !isGlyph(uth));
+  // Copy carries Uthmani, never glyphs. This was read off the text panel each
+  // ayah used to carry; with that gone it is taken from the same place the
+  // copy button takes it, which is the thing the rule is actually about, and
+  // across a spread of pages rather than one.
+  const SAMPLE=[[1,1],[2,255],[18,10],[55,13],[114,6]];
+  const texts=SAMPLE.map(([s,a])=>w.tilawat.quranText(s,a));
+  t('copy text is real Arabic Unicode', texts.every(isArabic),
+    JSON.stringify(texts[0].slice(0,26)));
+  t('copy text is not glyphs', !texts.some(isGlyph),
+    texts.filter(isGlyph).length + ' of ' + texts.length + ' are glyphs');
 
   // ---------- the surah bar ----------
   const bar=d.querySelector('.sbar');
