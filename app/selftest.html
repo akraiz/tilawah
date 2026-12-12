@@ -23,6 +23,17 @@
 <pre id="log"></pre>
 
 <script>
+/* Run it headless with room to spare:
+
+     chrome --headless=new --window-size=1440,1000 \
+            --virtual-time-budget=400000 --dump-dom .../app/selftest.html
+
+   Two of those matter. The window has to be at least 1200px wide or the side
+   rails are display:none and everything that measures them fails. And the
+   budget has to be generous: several checks wait up to 20 seconds for a page
+   font, and when the budget runs short those waits consume what is left and
+   every check after them fails too. A sudden cluster of unrelated failures is
+   usually that, not a regression. */
 const log=document.getElementById('log');
 let pass=0, fail=0;
 function t(name, cond, extra){
@@ -1562,6 +1573,25 @@ async function run(){
 
     // the panel itself
     t('the analysis shares the tafsir panel', !!d.querySelector('#tafwrap #perf'));
+    // Putting the tabs above the tafsir inserted a div into the rail's flex
+    // chain and the panel silently stopped scrolling. Assert the chain, not
+    // just that the markup is present.
+    {
+      const wrap=d.querySelector('#tafwrap'), taf=d.querySelector('#tafsir');
+      const cs=n=>w.getComputedStyle(n);
+      t('the tafsir wrapper is both a flex item and a flex container',
+        cs(wrap).display==='flex' && cs(wrap).flexGrow==='1'
+        && cs(wrap).minHeight==='0px',
+        `display=${cs(wrap).display} grow=${cs(wrap).flexGrow} min-height=${cs(wrap).minHeight}`);
+      t('the tafsir pane is the scroller',
+        cs(taf).overflowY==='auto' && cs(taf).flexGrow==='1',
+        `overflow-y=${cs(taf).overflowY} grow=${cs(taf).flexGrow}`);
+      // the real test: it must be bounded by the rail, not grow to fit
+      const railH=d.querySelector('#rightrail').getBoundingClientRect().height;
+      t('the tafsir pane stays inside the rail',
+        taf.getBoundingClientRect().height <= railH+1,
+        `pane ${taf.getBoundingClientRect().height.toFixed(0)}px of rail ${railH.toFixed(0)}px`);
+    }
     t('two tabs, one pane visible at a time',
       d.querySelectorAll('#rtabs .tab').length===2
       && d.querySelector('#tafsir').hidden !== d.querySelector('#perf').hidden,

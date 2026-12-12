@@ -329,7 +329,19 @@
   .qari.on .av{background:var(--mark);color:var(--ink)}
   .qari b{font-size:13px;font-weight:600;display:block}
   .qari span{font-size:11px;color:var(--muted)}
+  /* The rail is a flex column and the pane below is the thing that scrolls,
+     but only while every link in the chain carries flex:1 and min-height:0.
+     Wrapping the tafsir so the tabs could sit above it put a plain div in the
+     middle: .taf still said flex:1 with nothing to act on it, so it sized to
+     its content and the panel stopped scrolling. The wrapper has to be a flex
+     item and a flex container at once. */
+  #tafwrap{flex:1;display:flex;flex-direction:column;min-height:0}
+  #rtabs{flex:none}
   .taf{flex:1;overflow-y:auto;padding:0 14px 20px;min-height:0}
+  /* In the sliding sheet there is no height to divide, so the sheet scrolls
+     and the pane must not clip its own content. */
+  #sheet #tafwrap{display:block;min-height:auto}
+  #sheet .taf{overflow:visible;min-height:auto}
   .taf .body{font-size:14.5px;line-height:2.1;white-space:pre-wrap;text-align:justify;
              font-family:'Estedad','Amiri',serif}
   .taf .src{font-size:11px;color:var(--muted);padding:6px 0 10px;
