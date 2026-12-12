@@ -1617,11 +1617,24 @@ async function run(){
       && svg.querySelectorAll('polygon.ribbon').length>0,
       `${svg.querySelectorAll('polyline.line').length} lines, `
       + `${svg.querySelectorAll('polygon.ribbon').length} ribbons`);
-    t('held notes and silences are marked',
-      svg.querySelectorAll('rect.held').length>0
+    t('held notes are marked on the voice itself, and silences behind it',
+      svg.querySelectorAll('line.heldline').length>0
       && svg.querySelectorAll('rect.rest').length>0,
-      `${svg.querySelectorAll('rect.held').length} held, `
+      `${svg.querySelectorAll('line.heldline').length} held, `
       + `${svg.querySelectorAll('rect.rest').length} rests`);
+    t('the maqam degrees are named, not just ruled',
+      [...svg.querySelectorAll('text.gridlbl')].some(n=>n.textContent==='ق')
+      && svg.querySelectorAll('text.gridlbl').length>2,
+      [...svg.querySelectorAll('text.gridlbl')].map(n=>n.textContent).join(' '));
+    t('phrases are drawn as things to press',
+      svg.querySelectorAll('g.phrase').length>0,
+      `${svg.querySelectorAll('g.phrase').length} phrases`);
+    t('each phrase can be reached from the keyboard',
+      [...svg.querySelectorAll('g.phrase')].every(g=>
+        g.getAttribute('tabindex')==='0' && g.getAttribute('aria-label')));
+    t('the seconds are labelled',
+      svg.querySelectorAll('text.axislbl').length>1,
+      `${svg.querySelectorAll('text.axislbl').length} ticks`);
     t('the maqam degrees are drawn as guide lines',
       svg.querySelectorAll('line.grid').length>0,
       `${svg.querySelectorAll('line.grid').length} guides`);
@@ -1636,6 +1649,28 @@ async function run(){
         l.getAttribute('points').trim().split(/\s+/).every(q=>{
           const [xx,yy]=q.split(',').map(Number);
           return xx>=-1 && xx<=1001 && yy>=-1 && yy<=169; })));
+    // A span named .top inherited the page header's own rule, which is fixed,
+    // full width and 64px tall, and silently wrecked the row it sat in: the
+    // grid's first column collapsed to zero and the maqam names vanished.
+    // The class name is the cause, the geometry is the symptom, and the
+    // geometry is what can be asserted.
+    {
+      const panel=d.querySelector('#perf');
+      const names=[...panel.querySelectorAll('.ranks > span:not(.pc)')];
+      const bars =[...panel.querySelectorAll('.ranks .conf')];
+      const wide = [...panel.querySelectorAll('*')].filter(n=>
+        n.getBoundingClientRect().width > panel.getBoundingClientRect().width+2);
+      t('nothing in the panel is wider than the panel',
+        wide.length===0,
+        wide.slice(0,2).map(n=>n.tagName+'.'+n.className+' '
+          +n.getBoundingClientRect().width.toFixed(0)+'px').join(' | ') || 'none');
+      t('every maqam candidate shows a name and a bar with width',
+        names.length>0 && names.every(n=>n.getBoundingClientRect().width>4)
+        && bars.every(b=>b.getBoundingClientRect().width>20),
+        `${names.length} names, widths `
+        + names.map(n=>n.getBoundingClientRect().width.toFixed(0)).join('/'));
+    }
+
     t('the reading says it is an estimate, and judges nobody',
       /تقدير/.test(d.querySelector('#perf').textContent)
       && /ليس حُكمًا/.test(d.querySelector('#perf').textContent));

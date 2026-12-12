@@ -302,16 +302,36 @@
   .perfhead b{color:var(--ink);font-weight:700}
   .maqam{display:flex;align-items:baseline;gap:6px;font-size:12px;margin:2px 0 9px}
   .maqam .nm{font-weight:700;font-size:15px}
+  .maqam .lp{margin-inline-start:auto;font-size:10px;padding:3px 8px;border-radius:999px;
+             border:1px solid var(--line);color:var(--muted)}
+  .maqam .lp.on{background:var(--accent,#7c7566);color:var(--card);border-color:transparent}
+  .ranks{display:grid;grid-template-columns:auto 1fr auto;gap:3px 7px;
+         align-items:center;font-size:10px;margin:0 0 10px;color:var(--muted)}
+  .ranks .lead{color:var(--ink);font-weight:700}
+  .ranks .pc{font-variant-numeric:tabular-nums}
   .conf{flex:1;height:3px;background:var(--line);border-radius:2px;overflow:hidden}
   .conf i{display:block;height:100%;background:var(--accent,#7c7566)}
+  .readout{font-size:10px;color:var(--muted);min-height:1.6em;margin:4px 0 0;
+           font-variant-numeric:tabular-nums}
   .chart{width:100%;display:block;overflow:visible}
   .chart .grid{stroke:var(--line);stroke-width:1}
   .chart .gridlbl{font-size:8px;fill:var(--muted)}
-  .chart .ribbon{fill:var(--accent,#7c7566);fill-opacity:.42}
+  .chart .ribbon{fill:var(--accent,#7c7566);fill-opacity:.34}
   .chart .line{fill:none;stroke:var(--accent,#7c7566);stroke-width:1.4;
                stroke-linejoin:round;stroke-linecap:round}
-  .chart .held{fill:var(--accent,#7c7566);fill-opacity:.9}
-  .chart .heldlbl{font-size:8px;fill:var(--muted)}
+  .chart .grid.root{stroke-opacity:.85}
+  .chart .gridlbl.root{fill:var(--ink)}
+  .chart .heldline{stroke:var(--ink);stroke-width:2.4;stroke-linecap:round;opacity:.72}
+  .chart .heldlbl{font-size:8px;fill:var(--ink);font-weight:700}
+  .chart .axis{stroke:var(--line);stroke-width:1}
+  .chart .axislbl{font-size:7px;fill:var(--muted)}
+  .chart .phr{fill:var(--line);fill-opacity:.85;stroke:none}
+  .chart .phrlbl{font-size:7.5px;fill:var(--muted)}
+  .chart .phrase{cursor:pointer}
+  .chart .phrase.on .phr{fill:var(--accent,#7c7566);fill-opacity:1}
+  .chart .phrase.on .phrlbl{fill:var(--card);font-weight:700}
+  .chart .phrase:focus{outline:none}
+  .chart .phrase:focus .phr{stroke:var(--ink);stroke-width:1}
   .chart .rest{fill:var(--line);fill-opacity:.55}
   .chart .head{stroke:var(--ink);stroke-width:1}
   .perfnote{font-size:10px;color:var(--muted);line-height:1.85;margin-top:10px;
@@ -1934,6 +1954,7 @@ function mediaURL(rel){
 
 function startAt(i){
   if(!S.queue.length||i<0||i>=S.queue.length) return;
+  clearSpan();
   S.idx=i; const q=S.queue[i];
   focus(q.a,true); updatePos();
   if(S.silent){
@@ -2042,7 +2063,47 @@ function decoder(){
 }
 
 const perfCache = new Map();
-let perfSeq = 0, perfCur = null;
+let perfSeq = 0, perfCur = null, perfPh = [], perfSpan = null;
+let perfLoop = (()=>{ try{ return !!localStorage.getItem('tilawat.perfloop'); }
+                      catch(e){ return false; } })();
+
+/* Play one phrase, and keep playing it while asked.
+
+   Reading a contour is half of it. The other half is hearing the passage the
+   contour describes, again, until the ear catches what the eye was pointing
+   at. The span is policed on a short interval rather than on timeupdate,
+   which only fires about four times a second and would overshoot a phrase
+   boundary by a quarter of a second. */
+function clearSpan(){
+  if(perfSpan){ clearInterval(perfSpan.iv); perfSpan=null; }
+  for(const g of document.querySelectorAll('#perf .phrase.on'))
+    g.classList.remove('on');
+}
+function playSpan(s, a, t0, t1, idx){
+  const au=$('#audio');
+  const i=S.queue.findIndex(x=>x.a===a);
+  if(i<0 || S.surah!==s) return;
+  const same = perfSpan && perfSpan.idx===idx;
+  clearSpan();
+  if(same){ au.pause(); S.playing=false; paint(); return; }   // tap again to stop
+  stopClock();
+  if(S.loaded!==i){ au.src=S.queue[i].src; S.loaded=i; }
+  S.idx=i; S.silent=false;
+  au.playbackRate=SPEEDS[S.speed];
+  const begin=()=>{ try{ au.currentTime=t0; }catch(e){} au.play().then(()=>{
+    S.playing=true; paint(); }).catch(()=>{}); };
+  if(au.readyState>=1) begin();
+  else au.addEventListener('loadedmetadata', begin, {once:true});
+  const g=document.querySelector(`#perf .phrase[data-i="${idx}"]`);
+  if(g) g.classList.add('on');
+  perfSpan={idx, t0, t1, iv:setInterval(()=>{
+    if(au.paused) return;
+    if(au.currentTime>=t1-0.01){
+      if(perfLoop){ try{ au.currentTime=t0; }catch(e){} }
+      else{ au.pause(); S.playing=false; paint(); clearSpan(); }
+    }
+  }, 30)};
+}
 
 /* Average to mono and resample. Cheap linear interpolation is fine: we are
    after a fundamental under 450Hz, not fidelity. */
@@ -2364,87 +2425,206 @@ const sv=(n,at={})=>{ const e=document.createElementNS(SVGNS,n);
 /* Time runs right to left, with the Arabic. Every analysis tool ever built
    draws it the other way, and against this text that reads backwards: the
    ayah would end where it starts. */
-function drawPerf(d){
-  const W=340, H=190, PAD_T=10, PAD_B=34, PAD_R=4, PAD_L=26;
+/* Phrases: what he sang between one breath and the next.
+
+   A contour with nothing to hold onto is a squiggle. These are the unit a
+   reciter actually works in and a listener actually remembers, they are
+   visible in the signal without needing the text aligned, and they give
+   something to point at and replay. */
+function phrases(d){
+  const n = d.hz.length, quiet = new Uint8Array(n);
+  for(const r of d.rest)
+    for(let i=Math.floor(r.t0/HOP); i<Math.ceil(r.t1/HOP) && i<n; i++) quiet[i]=1;
+
+  /* Breaths alone are too coarse. Al-Fatihah 7 is one breath end to end, so
+     splitting on silence gave a single segment covering the whole ayah, which
+     is both correct and useless: tapping it just replays what the player
+     already plays.
+
+     A gap in voicing is the finer boundary and still a real one, not an
+     invented subdivision: it is where the voice stops for a waqf or for the
+     closure of a letter. Measured across these recordings, internal gaps run
+     to about half a second while incidental ones inside a word stay near a
+     tenth, so the line sits between them. */
+  let i0=0;
+  while(i0<n){
+    if(d.hz[i0]){ i0++; continue; }
+    let j=i0; while(j+1<n && !d.hz[j+1]) j++;
+    if((j-i0+1)*HOP >= 0.16) for(let k=i0;k<=j;k++) quiet[k]=1;
+    i0=j+1;
+  }
+  const out=[]; let i=0;
+  while(i<n){
+    if(quiet[i] || !d.hz[i]){ i++; continue; }
+    let j=i; while(j+1<n && !quiet[j+1]) j++;
+    const t0=i*HOP, t1=Math.min((j+1)*HOP, d.dur);
+    if(t1-t0 >= 0.3){
+      const v=[]; for(let k=i;k<=j;k++) if(d.hz[k]) v.push(d.hz[k]);
+      if(v.length){
+        v.sort((a,b)=>a-b);
+        out.push({t0, t1, dur:t1-t0, lo:v[0], hi:v[v.length-1],
+                  med:v[v.length>>1],
+                  held:d.held.filter(h=>h.t0>=t0-0.05 && h.t1<=t1+0.05)});
+      }
+    }
+    i=j+1;
+  }
+
+  /* A phrase long enough to lose your place in is not a handle. Husary takes
+     al-Fatihah 7 in one unbroken thirteen seconds, so breath-level splitting
+     leaves a single segment that replays the whole ayah and helps nobody.
+     Those are divided again at the widest gap inside them, recursively, so
+     the cut always lands on a real pause rather than on a stopwatch. If
+     nothing inside is wide enough to be a boundary, it stays whole: a long
+     unbroken line is a true thing to show. */
+  const LONG = 6.5, MINGAP = 0.05;
+  const split = seg => {
+    if(seg.dur<=LONG) return [seg];
+    const a=Math.round(seg.t0/HOP), b=Math.round(seg.t1/HOP);
+    let best=null;
+    for(let k=a;k<b;k++){
+      if(d.hz[k]) continue;
+      let m=k; while(m+1<b && !d.hz[m+1]) m++;
+      const w=(m-k+1)*HOP, mid=(k+m)/2*HOP;
+      // near the middle, so the halves are both usable
+      const bias = 1 - Math.abs(mid-(seg.t0+seg.t1)/2)/(seg.dur/2);
+      if(w>=MINGAP && (!best || w*0.6+bias*0.4 > best.score))
+        best={k, m, score:w*0.6+bias*0.4};
+      k=m;
+    }
+    if(!best) return [seg];
+    const cut0=best.k*HOP, cut1=(best.m+1)*HOP;
+    if(cut0-seg.t0<1.2 || seg.t1-cut1<1.2) return [seg];
+    const mk=(t0,t1)=>{
+      const v=[];
+      for(let k=Math.round(t0/HOP);k<=Math.round(t1/HOP);k++) if(d.hz[k]) v.push(d.hz[k]);
+      v.sort((x,y)=>x-y);
+      return {t0, t1, dur:t1-t0, lo:v[0]||0, hi:v[v.length-1]||0,
+              med:v[v.length>>1]||0,
+              held:d.held.filter(h=>h.t0>=t0-0.05 && h.t1<=t1+0.05)};
+    };
+    return [...split(mk(seg.t0,cut0)), ...split(mk(cut1,seg.t1))];
+  };
+  return out.flatMap(split);
+}
+
+const DEGNAME = ['القرار','٢','٣','٤','٥','٦','٧'];
+
+/* Time runs right to left, with the Arabic. Every analysis tool ever built
+   draws it the other way, and against this text that reads backwards: the
+   ayah would end where it starts. */
+function drawPerf(d, ph){
+  const W=340, H=206, PAD_T=8, PAD_B=52, PAD_R=6, PAD_L=22;
   const svg=sv('svg',{class:'chart', viewBox:`0 0 ${W} ${H}`,
                       preserveAspectRatio:'none', height:H});
   const x = t => W - PAD_R - (t/d.dur)*(W-PAD_L-PAD_R);
-  const lo=d.lo||100, hi=d.hi||400;
-  const padC=90;
-  const c0=1200*Math.log2(lo/ (d.median||lo))-padC,
-        c1=1200*Math.log2(hi/ (d.median||hi))+padC;
+  const lo=d.lo||100, hi=d.hi||400, ref=d.median||lo;
+  const padC=110;
+  const c0=1200*Math.log2(lo/ref)-padC, c1=1200*Math.log2(hi/ref)+padC;
   const y = c => PAD_T + (1-(c-c0)/((c1-c0)||1))*(H-PAD_T-PAD_B);
-  const cOf = f => 1200*Math.log2(f/(d.median||f));
+  const cOf = f => 1200*Math.log2(f/ref);
+  const FLOOR = H-PAD_B;
 
-  // where he breathed
   for(const r of d.rest){
     const xa=x(r.t1), w=Math.max(1, x(r.t0)-x(r.t1));
-    svg.appendChild(sv('rect',{class:'rest', x:xa, y:PAD_T, width:w,
-                               height:H-PAD_T-PAD_B}));
+    svg.appendChild(sv('rect',{class:'rest', x:xa, y:PAD_T, width:w, height:FLOOR-PAD_T}));
   }
 
-  // the maqam's degrees, so the contour has something to land on
+  /* The degrees of the maqam, named. Unlabelled guide lines are decoration;
+     named ones let a line be read as "he sat on the fifth and came back",
+     which is the sentence this chart exists to make sayable. */
   if(d.maqam){
-    for(let oct=-2; oct<=2; oct++) for(const deg of d.maqam.deg){
-      const c = 1200*Math.log2(d.maqam.tonic/(d.median||1)) + deg + oct*1200;
-      if(c<c0||c>c1) continue;
-      const root = deg===0;
-      const ln=sv('line',{class:'grid', x1:PAD_L, x2:W-PAD_R, y1:y(c), y2:y(c)});
-      ln.setAttribute('stroke-dasharray', root?'':'2 4');
-      ln.setAttribute('stroke-opacity', root?'0.85':'0.4');
+    const base = 1200*Math.log2(d.maqam.tonic/ref);
+    for(let oct=-2; oct<=2; oct++) d.maqam.deg.forEach((deg,k)=>{
+      const c = base + deg + oct*1200;
+      if(c<c0||c>c1) return;
+      const root = k===0;
+      const ln=sv('line',{class:'grid'+(root?' root':''),
+                          x1:PAD_L, x2:W-PAD_R, y1:y(c), y2:y(c)});
+      if(!root) ln.setAttribute('stroke-dasharray','2 4');
       svg.appendChild(ln);
-      if(root){ const lb=sv('text',{class:'gridlbl', x:2, y:y(c)+3});
-                lb.textContent='القرار'; svg.appendChild(lb); }
-    }
+      if(oct===0 || root){
+        const lb=sv('text',{class:'gridlbl'+(root?' root':''), x:PAD_L-3, y:y(c)+3,
+                            'text-anchor':'end'});
+        lb.textContent = root ? 'ق' : DEGNAME[k];
+        svg.appendChild(lb);
+      }
+    });
   }
 
-  // the voice: a ribbon whose thickness is how loud he was
   const peak=Math.max(...d.rms)||1;
   let ribbon=[], under=[], line=[], segs=[];
   const flush=()=>{ if(line.length>1) segs.push({line, ribbon, under});
                     line=[]; ribbon=[]; under=[]; };
   for(let i=0;i<d.hz.length;i++){
     if(!d.hz[i]){ flush(); continue; }
-    const t=i*HOP, px=x(t), c=cOf(d.hz[i]), py=y(c);
-    const th=0.8+4.2*Math.min(1,(d.rms[i]||0)/peak);
+    const px=x(i*HOP), py=y(cOf(d.hz[i]));
+    const th=0.7+3.6*Math.min(1,(d.rms[i]||0)/peak);
     line.push([px,py]); ribbon.push([px,py-th]); under.push([px,py+th]);
   }
   flush();
   for(const s of segs){
-    const pts=[...s.ribbon, ...s.under.reverse()].map(p=>p.join(',')).join(' ');
-    svg.appendChild(sv('polygon',{class:'ribbon', points:pts}));
+    svg.appendChild(sv('polygon',{class:'ribbon',
+      points:[...s.ribbon, ...s.under.slice().reverse()].map(q=>q.join(',')).join(' ')}));
     svg.appendChild(sv('polyline',{class:'line',
-      points:s.line.map(p=>p.join(',')).join(' ')}));
+      points:s.line.map(q=>q.join(',')).join(' ')}));
   }
 
-  // what he held, and for how long
-  const yH=H-PAD_B+9;
+  /* A madd is marked where it happened, on the voice, with its length beside
+     it. Pulled out into a separate row underneath it was a number with
+     nothing to attach to. */
+  const named = new Set(d.held.slice().sort((a,b)=>b.dur-a.dur)
+                         .filter(h=>h.dur>=0.6).slice(0,4));
   for(const h of d.held){
-    const xa=x(h.t1), w=Math.max(2, x(h.t0)-x(h.t1));
-    svg.appendChild(sv('rect',{class:'held', x:xa, y:yH, width:w, height:3.5, rx:1.75}));
-    if(w>18){
-      const lb=sv('text',{class:'heldlbl', x:xa+w/2, y:yH+14,
-                          'text-anchor':'middle'});
-      lb.textContent=h.dur.toFixed(1)+'ث';
-      svg.appendChild(lb);
-    }
+    if(h.dur<0.45) continue;
+    const xa=x(h.t1), w=Math.max(3, x(h.t0)-x(h.t1)), yy=y(cOf(h.hz));
+    svg.appendChild(sv('line',{class:'heldline', x1:xa, x2:xa+w, y1:yy, y2:yy}));
+    if(!named.has(h)) continue;
+    const lb=sv('text',{class:'heldlbl', x:xa+w/2, y:yy-5, 'text-anchor':'middle'});
+    lb.textContent=h.dur.toFixed(1)+'ث';
+    svg.appendChild(lb);
   }
-  const head=sv('line',{class:'head', x1:-9, x2:-9, y1:PAD_T, y2:H-PAD_B,
-                        opacity:0}); head.id='perfhead';
-  svg.appendChild(head);
-  svg._x = x;
+
+  // the seconds, so a position on the line is a position in the recitation
+  svg.appendChild(sv('line',{class:'axis', x1:PAD_L, x2:W-PAD_R, y1:FLOOR, y2:FLOOR}));
+  const step = d.dur>20?5:(d.dur>8?2:1);
+  for(let s=0; s<=d.dur; s+=step){
+    svg.appendChild(sv('line',{class:'axis', x1:x(s), x2:x(s), y1:FLOOR, y2:FLOOR+3}));
+    const lb=sv('text',{class:'axislbl', x:x(s), y:FLOOR+11, 'text-anchor':'middle'});
+    lb.textContent=s+'ث'; svg.appendChild(lb);
+  }
+
+  // the phrases, as things to press
+  const yP=FLOOR+17;
+  ph.forEach((p,i)=>{
+    const xa=x(p.t1), w=Math.max(8, x(p.t0)-x(p.t1));
+    const g=sv('g',{class:'phrase', 'data-i':i, tabindex:0,
+                    role:'button', 'aria-label':`المقطع ${i+1}، ${p.dur.toFixed(1)} ثانية`});
+    g.appendChild(sv('rect',{class:'phr', x:xa, y:yP, width:w, height:13, rx:3}));
+    const lb=sv('text',{class:'phrlbl', x:xa+w/2, y:yP+9, 'text-anchor':'middle'});
+    lb.textContent = w>22 ? `${i+1} · ${p.dur.toFixed(1)}ث` : `${i+1}`;
+    g.appendChild(lb);
+    svg.appendChild(g);
+  });
+
+  const head=sv('line',{class:'head', x1:-9, x2:-9, y1:PAD_T, y2:FLOOR, opacity:0});
+  head.id='perfhead'; svg.appendChild(head);
+  svg._x=x; svg._y=y; svg._cOf=cOf; svg._ref=ref; svg._dur=d.dur;
+  svg._PAD={L:PAD_L,R:PAD_R,T:PAD_T,FLOOR};
   return svg;
 }
 
-/* The panel. Kept deliberately plain: it reports what was measured, says what
-   it cannot know, and never grades. */
+/* The panel. It reports what was measured, says what it cannot know, never
+   grades, and lets every part of it be heard again. */
 function renderPerf(box, d, s, a){
   box.innerHTML='';
   const r=A.reciters.find(x=>x.id===S.reciter);
+  const ph=phrases(d);
+
   const head=el('div','perfhead');
   const semis = d.lo&&d.hi ? (12*Math.log2(d.hi/d.lo)) : 0;
   head.innerHTML = `<b>${r?r.title:''}</b> · ${Q.byId[s].name} ${a}`
-    + ` · ${d.dur.toFixed(1)}ث`
+    + ` · ${d.dur.toFixed(1)}ث · ${ph.length} مقاطع`
     + (d.median?` · القرار ${d.median.toFixed(0)}هرتز`:'')
     + (semis?` · المدى ${semis.toFixed(1)} نصف‑درجة`:'');
   box.appendChild(head);
@@ -2454,33 +2634,74 @@ function renderPerf(box, d, s, a){
     const nm=el('span','nm'); nm.textContent=d.maqam.name;
     const tag=el('span'); tag.style.cssText='font-size:10px;color:var(--muted)';
     tag.textContent='تقدير';
-    m.append(nm,tag); box.appendChild(m);
-    const ranks=el('div');
-    ranks.style.cssText='display:grid;grid-template-columns:auto 1fr auto;'
-                      + 'gap:3px 7px;align-items:center;font-size:10px;margin:0 0 10px';
+    const lp=el('button','lp'+(perfLoop?' on':''));
+    lp.textContent='تكرار المقطع';
+    lp.onclick=()=>{ perfLoop=!perfLoop; lp.classList.toggle('on',perfLoop);
+                     try{ localStorage.setItem('tilawat.perfloop',perfLoop?'1':''); }catch(e){} };
+    m.append(nm,tag,lp); box.appendChild(m);
+    const ranks=el('div','ranks');
     for(const c of d.maqam.cands){
       const n=el('span'); n.textContent=c.name;
-      n.style.cssText='color:var(--muted)'+(c===d.maqam.cands[0]?';color:var(--ink);font-weight:700':'');
+      if(c===d.maqam.cands[0]) n.className='lead';
       const bar=el('div','conf'); const fill=document.createElement('i');
       fill.style.width=Math.round(c.p*100)+'%'; bar.appendChild(fill);
-      const pc=el('span'); pc.textContent=Math.round(c.p*100)+'٪';
-      pc.style.cssText='color:var(--muted);font-variant-numeric:tabular-nums';
+      const pc=el('span','pc'); pc.textContent=Math.round(c.p*100)+'٪';
       ranks.append(n,bar,pc);
     }
     box.appendChild(ranks);
   }
 
-  box.appendChild(drawPerf(d));
+  const svg=drawPerf(d, ph);
+  box.appendChild(svg);
+
+  // what the pointer is over: a height on a curve is not a fact until it can
+  // be read off
+  const out=el('div','readout');
+  out.textContent='مرّر على الرسم لقراءة النغمة، واضغط مقطعًا لسماعه';
+  box.appendChild(out);
+
+  const degreeAt = hz => {
+    if(!d.maqam) return '';
+    let c = ((1200*Math.log2(hz/d.maqam.tonic))%1200+1200)%1200;
+    let bi=0, bd=1e9;
+    d.maqam.deg.forEach((dg,k)=>{
+      let dd=Math.abs(dg-c); dd=Math.min(dd,1200-dd);
+      if(dd<bd){ bd=dd; bi=k; }
+    });
+    return bd<70 ? (bi===0?'القرار':'الدرجة '+DEGNAME[bi]) : '';
+  };
+  const at = ev => {
+    const b=svg.getBoundingClientRect();
+    const u=(ev.clientX-b.left)/b.width*340;
+    const t=(340-svg._PAD.R-u)/(340-svg._PAD.L-svg._PAD.R)*d.dur;
+    return Math.max(0, Math.min(d.dur, t));
+  };
+  svg.addEventListener('pointermove', ev=>{
+    const t=at(ev), i=Math.round(t/HOP), hz=d.hz[i];
+    out.textContent = hz
+      ? `${t.toFixed(1)}ث · ${hz.toFixed(0)}هرتز${degreeAt(hz)?' · '+degreeAt(hz):''}`
+      : `${t.toFixed(1)}ث · سكوت`;
+  });
+  svg.addEventListener('pointerleave', ()=>{
+    out.textContent='مرّر على الرسم لقراءة النغمة، واضغط مقطعًا لسماعه'; });
+
+  for(const g of svg.querySelectorAll('.phrase')){
+    const i=+g.dataset.i;
+    const go=ev=>{ ev.stopPropagation(); playSpan(s, a, ph[i].t0, ph[i].t1, i); };
+    g.addEventListener('click', go);
+    g.addEventListener('keydown', ev=>{ if(ev.key==='Enter'||ev.key===' ') go(ev); });
+  }
 
   const n=el('div','perfnote');
   n.innerHTML =
-    'الخطّ هو نغمة الصوت، وسُمكه شدّته. الزمن يجري من اليمين إلى اليسار مع النصّ.'
-  + ' الأعمدة الباهتة مواضع السكوت والتنفّس، والقضبان أسفل الرسم نغمات مُطالة،'
-  + ' وطولها بالثواني كما نُطقت.'
-  + '<br>الخطوط الأفقية درجات المقام المُقدَّر. المقام تقدير من توزيع النغمات،'
-  + ' لا قراءة مؤكَّدة، وقد يتحوّل القارئ بين المقامات داخل الآية الواحدة.'
-  + '<br>هذا قياس للأداء كما سُجِّل، وليس حُكمًا على التجويد.';
+    'الخطّ نغمة الصوت وسُمكه شدّته، والزمن يجري من اليمين إلى اليسار مع النصّ.'
+  + ' الأعمدة الباهتة مواضع التنفّس، والخطوط العريضة فوق الخطّ نغمات مُطالة'
+  + ' وطولها بالثواني كما نُطقت. الخطوط الأفقية درجات المقام، والقرار أعرضها.'
+  + '<br>اضغط رقم المقطع لسماعه وحده، و«تكرار المقطع» ليُعاد حتى تضغطه ثانية.'
+  + '<br>المقام تقدير من توزيع النغمات، لا قراءة مؤكَّدة، وقد يتحوّل القارئ بين'
+  + ' المقامات داخل الآية. وهذا قياس للأداء كما سُجِّل، وليس حُكمًا على التجويد.';
   box.appendChild(n);
+  perfPh=ph;
 }
 
 async function loadPerf(s,a){
@@ -2552,6 +2773,7 @@ window.tilawat = { state:()=>S, queue:()=>S.queue, search:t=>matches(t,50),
                    perf:()=>perfCur,
                    maqamat:()=>MAQAMAT,
                    analyseBuffer:x=>summarise(x),
+                   phrasesOf:d=>phrases(d),
                    renderPerfInto:(box,d,s,a)=>renderPerf(box,d,s,a),
                    have:()=>A.have,
                    reciterCount:()=>A.reciters.length,
